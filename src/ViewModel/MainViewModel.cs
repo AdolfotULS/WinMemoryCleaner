@@ -1620,7 +1620,7 @@ namespace WinMemoryCleaner
             while (!token.IsCancellationRequested)
             {
                 // Delay (always waits, so a busy app never makes this loop spin)
-                if (WaitForCancellation(token, 60000))
+                if (WaitForCancellation(60000, token))
                     break;
 
                 try
@@ -1741,7 +1741,7 @@ namespace WinMemoryCleaner
                 }
 
                 // Delay
-                if (WaitForCancellation(token, 5000))
+                if (WaitForCancellation(5000, token))
                     break;
             }
         }
@@ -1749,10 +1749,10 @@ namespace WinMemoryCleaner
         /// <summary>
         /// Waits for the specified time or until cancellation is requested.
         /// </summary>
-        /// <param name="token">The cancellation token.</param>
         /// <param name="millisecondsTimeout">The time to wait, in milliseconds.</param>
+        /// <param name="token">The cancellation token.</param>
         /// <returns><c>true</c> if cancellation was requested (or the token source was disposed); otherwise, <c>false</c>.</returns>
-        private static bool WaitForCancellation(CancellationToken token, int millisecondsTimeout)
+        private static bool WaitForCancellation(int millisecondsTimeout, CancellationToken token)
         {
             try
             {
