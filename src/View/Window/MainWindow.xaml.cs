@@ -213,8 +213,16 @@ namespace WinMemoryCleaner
                 }
                 else
                 {
-                    Thread.Sleep(1000);
-                    App.Shutdown();
+                    // Short delay before exiting without blocking the UI thread (Thread.Sleep would freeze the window)
+                    var shutdownTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+
+                    shutdownTimer.Tick += (sender, args) =>
+                    {
+                        shutdownTimer.Stop();
+                        App.Shutdown();
+                    };
+
+                    shutdownTimer.Start();
                 }
             }
             else

@@ -329,44 +329,42 @@ namespace WinMemoryCleaner
                             return;
                         }
 
-                        switch (MainWindow.Visibility)
+                        // A minimized window is still Visible, so restore it instead of hiding it
+                        if (MainWindow.Visibility != Visibility.Visible || MainWindow.WindowState == WindowState.Minimized)
                         {
-                            case Visibility.Collapsed:
-                            case Visibility.Hidden:
-                                MainWindow.Show();
+                            MainWindow.Show();
 
-                                MainWindow.WindowState = WindowState.Normal;
+                            MainWindow.WindowState = WindowState.Normal;
 
-                                MainWindow.Activate();
-                                MainWindow.Focus();
+                            MainWindow.Activate();
+                            MainWindow.Focus();
 
-                                MainWindow.Topmost = true;
-                                MainWindow.Topmost = Settings.AlwaysOnTop;
-                                MainWindow.ShowInTaskbar = true;
+                            MainWindow.Topmost = true;
+                            MainWindow.Topmost = Settings.AlwaysOnTop;
+                            MainWindow.ShowInTaskbar = true;
 
-                                // Focus the Optimize button when restoring from notification area
-                                MainWindow.Dispatcher.BeginInvoke((Action)(() =>
+                            // Focus the Optimize button when restoring from notification area
+                            MainWindow.Dispatcher.BeginInvoke((Action)(() =>
+                            {
+                                var mainWindow = MainWindow as MainWindow;
+
+                                if (mainWindow != null)
                                 {
-                                    var mainWindow = MainWindow as MainWindow;
+                                    var optimizeButton = mainWindow.FindName("Optimize") as UIElement;
 
-                                    if (mainWindow != null)
+                                    if (optimizeButton != null)
                                     {
-                                        var optimizeButton = mainWindow.FindName("Optimize") as UIElement;
-
-                                        if (optimizeButton != null)
-                                        {
-                                            Keyboard.Focus(optimizeButton);
-                                            FocusManager.SetFocusedElement(mainWindow, optimizeButton);
-                                        }
+                                        Keyboard.Focus(optimizeButton);
+                                        FocusManager.SetFocusedElement(mainWindow, optimizeButton);
                                     }
-                                }), DispatcherPriority.ApplicationIdle);
-                                break;
+                                }
+                            }), DispatcherPriority.ApplicationIdle);
+                        }
+                        else
+                        {
+                            MainWindow.Hide();
 
-                            case Visibility.Visible:
-                                MainWindow.Hide();
-
-                                MainWindow.ShowInTaskbar = false;
-                                break;
+                            MainWindow.ShowInTaskbar = false;
                         }
 
                         ReleaseMemory();
@@ -901,9 +899,38 @@ namespace WinMemoryCleaner
             try
             {
                 if (force)
+                {
                     Environment.Exit(Constants.Windows.SystemErrorCode.ErrorSuccess);
-                else
-                    Current.Shutdown();
+                    return;
+                }
+
+                // Application.Shutdown must run on the UI thread. Callers such as the updater run on
+                // background threads, where calling it directly throws and ends in a hard Environment.Exit.
+                var app = Current;
+
+                if (app == null || app.Dispatcher == null)
+                {
+                    Environment.Exit(Constants.Windows.SystemErrorCode.ErrorSuccess);
+                    return;
+                }
+
+                if (app.Dispatcher.CheckAccess())
+                {
+                    app.Shutdown();
+                    return;
+                }
+
+                app.Dispatcher.BeginInvoke((Action)(() =>
+                {
+                    try
+                    {
+                        app.Shutdown();
+                    }
+                    catch
+                    {
+                        Environment.Exit(Constants.Windows.SystemErrorCode.ErrorSuccess);
+                    }
+                }));
             }
             catch
             {

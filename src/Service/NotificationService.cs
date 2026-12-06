@@ -24,8 +24,17 @@ namespace WinMemoryCleaner
         private bool _disposed;
         private readonly Icon _imageIcon;
         private readonly NotifyIcon _notifyIcon;
+        // Guards the tray icon state. It is only taken for short, non-blocking work and is never
+        // held while waiting on the UI dispatcher, so it cannot take part in a lock-ordering deadlock.
         private readonly object _disposeLock = new object();
         private DispatcherTimer _rotationTimer;
+
+        // Latest pending tray update. Background threads only record the newest state and queue
+        // a single UI callback, so updates are coalesced instead of piling up on the dispatcher.
+        private readonly object _pendingUpdateLock = new object();
+        private Memory _pendingMemory;
+        private bool _pendingIsOptimizing;
+        private bool _isUpdateQueued;
 
         #endregion
 
@@ -98,21 +107,32 @@ namespace WinMemoryCleaner
         {
             if (disposing)
             {
+                DispatcherTimer rotationTimer;
+                Icon currentIcon;
+
+                // Mark as disposed and detach the mutable state while holding the lock. Every UI callback
+                // checks _disposed under the same lock, so once this block exits no callback touches the icons.
                 lock (_disposeLock)
                 {
                     if (_disposed)
                         return;
 
                     _disposed = true;
+
+                    rotationTimer = _rotationTimer;
+                    _rotationTimer = null;
+
+                    currentIcon = _currentIcon;
+                    _currentIcon = null;
                 }
 
                 try
                 {
-                    if (_rotationTimer != null)
+                    // DispatcherTimer.Stop is safe to call from any thread
+                    if (rotationTimer != null)
                     {
-                        _rotationTimer.Stop();
-                        _rotationTimer.Tick -= OnRotationTimerTick;
-                        _rotationTimer = null;
+                        rotationTimer.Stop();
+                        rotationTimer.Tick -= OnRotationTimerTick;
                     }
                 }
                 catch (Exception ex)
@@ -135,11 +155,8 @@ namespace WinMemoryCleaner
 
                 try
                 {
-                    if (_currentIcon != null && _currentIcon != _imageIcon)
-                    {
-                        _currentIcon.Dispose();
-                        _currentIcon = null;
-                    }
+                    if (currentIcon != null && currentIcon != _imageIcon)
+                        currentIcon.Dispose();
                 }
                 catch (Exception ex)
                 {
@@ -479,13 +496,17 @@ namespace WinMemoryCleaner
             if (WpfApplication.Current == null || WpfApplication.Current.Dispatcher == null)
                 return;
 
-            // Multi-threading trick
-            WpfApplication.Current.Dispatcher.Invoke((Action)delegate
+            // Asynchronous on purpose: callers may hold their own locks (e.g. while setting IsBusy),
+            // and a blocking Dispatcher.Invoke from there can deadlock with the UI thread.
+            RunOnUiThread(() =>
             {
                 Mouse.OverrideCursor = running ? Cursors.Wait : null;
 
-                if (_notifyIcon.ContextMenuStrip != null)
-                    _notifyIcon.ContextMenuStrip.Enabled = !running;
+                lock (_disposeLock)
+                {
+                    if (!_disposed && _notifyIcon != null && _notifyIcon.ContextMenuStrip != null)
+                        _notifyIcon.ContextMenuStrip.Enabled = !running;
+                }
             });
         }
 
@@ -501,17 +522,19 @@ namespace WinMemoryCleaner
             if (_notifyIcon == null)
                 return;
 
-            try
+            RunOnUiThread(() =>
             {
-                _notifyIcon.Visible = false;
-                _notifyIcon.Visible = true;
+                lock (_disposeLock)
+                {
+                    if (_disposed)
+                        return;
 
-                _notifyIcon.ShowBalloonTip(timeout * 1000, title, message, (ToolTipIcon)icon);
-            }
-            catch (Exception ex)
-            {
-                Logger.Debug(ex);
-            }
+                    _notifyIcon.Visible = false;
+                    _notifyIcon.Visible = true;
+
+                    _notifyIcon.ShowBalloonTip(timeout * 1000, title, message, (ToolTipIcon)icon);
+                }
+            });
         }
 
         /// <summary>
@@ -562,31 +585,23 @@ namespace WinMemoryCleaner
         /// <summary>
         /// Starts the icon rotation animation for the optimization state
         /// </summary>
+        /// <remarks>Runs on the UI thread with <see cref="_disposeLock"/> held (see <see cref="ApplyPendingUpdate"/>).</remarks>
         private void StartRotationAnimation()
         {
             if (_rotationTimer != null)
                 return;
 
+            // The timer needs a dispatcher; without one (e.g. unit tests) the icon simply does not rotate
             if (WpfApplication.Current == null || WpfApplication.Current.Dispatcher == null)
                 return;
 
             try
             {
-                WpfApplication.Current.Dispatcher.Invoke((Action)delegate
-                {
-                    try
-                    {
-                        _currentRotationAngle = 0;
+                _currentRotationAngle = 0;
 
-                        _rotationTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
-                        _rotationTimer.Tick += OnRotationTimerTick;
-                        _rotationTimer.Start();
-                    }
-                    catch (Exception ex)
-                    {
-                        Logger.Debug(ex);
-                    }
-                });
+                _rotationTimer = new DispatcherTimer(DispatcherPriority.Normal, WpfApplication.Current.Dispatcher) { Interval = TimeSpan.FromMilliseconds(200) };
+                _rotationTimer.Tick += OnRotationTimerTick;
+                _rotationTimer.Start();
             }
             catch (Exception ex)
             {
@@ -597,23 +612,54 @@ namespace WinMemoryCleaner
         /// <summary>
         /// Stops the icon rotation animation
         /// </summary>
+        /// <remarks>Runs on the UI thread with <see cref="_disposeLock"/> held (see <see cref="ApplyPendingUpdate"/>).</remarks>
         private void StopRotationAnimation()
         {
-            if (_rotationTimer == null)
+            CleanupRotationTimer();
+        }
+
+        /// <summary>
+        /// Runs an action on the UI thread without blocking the caller.
+        /// Runs it inline when already on the UI thread or when there is no WPF dispatcher (e.g. unit tests).
+        /// Drops it when the dispatcher is shutting down.
+        /// </summary>
+        /// <param name="action">The action</param>
+        private static void RunOnUiThread(Action action)
+        {
+            var dispatcher = WpfApplication.Current != null ? WpfApplication.Current.Dispatcher : null;
+
+            if (dispatcher == null || dispatcher.CheckAccess())
+            {
+                RunSafely(action);
+                return;
+            }
+
+            if (dispatcher.HasShutdownStarted || dispatcher.HasShutdownFinished)
                 return;
 
             try
             {
-                if (WpfApplication.Current == null || WpfApplication.Current.Dispatcher == null)
-                {
-                    CleanupRotationTimer();
-                    return;
-                }
+                dispatcher.BeginInvoke(DispatcherPriority.Normal, (Action)(() => RunSafely(action)));
+            }
+            catch (Exception ex)
+            {
+                Logger.Debug(ex);
+            }
+        }
 
-                WpfApplication.Current.Dispatcher.Invoke((Action)delegate
-                {
-                    CleanupRotationTimer();
-                });
+        /// <summary>
+        /// Runs an action and logs any exception, so UI callbacks never crash the dispatcher.
+        /// </summary>
+        /// <param name="action">The action</param>
+        private static void RunSafely(Action action)
+        {
+            try
+            {
+                action();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Already disposed, ignore
             }
             catch (Exception ex)
             {
@@ -631,6 +677,41 @@ namespace WinMemoryCleaner
         {
             if (memory == null)
                 throw new ArgumentNullException("memory");
+
+            // Record the newest state; queue a UI callback only if none is pending
+            lock (_pendingUpdateLock)
+            {
+                _pendingMemory = memory;
+                _pendingIsOptimizing = isOptimizing;
+
+                if (_isUpdateQueued)
+                    return;
+
+                _isUpdateQueued = true;
+            }
+
+            RunOnUiThread(ApplyPendingUpdate);
+        }
+
+        /// <summary>
+        /// Applies the newest pending tray update. Runs on the UI thread.
+        /// </summary>
+        private void ApplyPendingUpdate()
+        {
+            Memory memory;
+            bool isOptimizing;
+
+            lock (_pendingUpdateLock)
+            {
+                memory = _pendingMemory;
+                isOptimizing = _pendingIsOptimizing;
+
+                _pendingMemory = null;
+                _isUpdateQueued = false;
+            }
+
+            if (memory == null)
+                return;
 
             lock (_disposeLock)
             {

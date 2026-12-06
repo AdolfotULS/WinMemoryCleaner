@@ -1476,15 +1476,7 @@ namespace WinMemoryCleaner
                         // ignored
                     }
 
-                    try
-                    {
-                        _cancellationTokenSource.Token.WaitHandle.WaitOne(100);
-                    }
-                    catch
-                    {
-                        // ignored
-                    }
-
+                    // The monitor loops wake up on Cancel() and treat a disposed token source as cancellation
                     try
                     {
                         _cancellationTokenSource.Dispose();
@@ -1613,17 +1605,19 @@ namespace WinMemoryCleaner
         /// </summary>
         private void MonitorApp()
         {
-            while (!_cancellationTokenSource.Token.IsCancellationRequested)
+            var token = _cancellationTokenSource.Token;
+
+            while (!token.IsCancellationRequested)
             {
+                // Delay (always waits, so a busy app never makes this loop spin)
+                if (WaitForCancellation(token, 60000))
+                    break;
+
                 try
                 {
                     // Check if it's busy
                     if (IsBusy)
                         continue;
-
-                    // Delay
-                    if (_cancellationTokenSource.Token.WaitHandle.WaitOne(60000))
-                        break;
 
                     // Update app
                     Updater.Update();
@@ -1700,33 +1694,54 @@ namespace WinMemoryCleaner
             // App priority
             App.SetPriority(Settings.RunOnPriority);
 
-            while (!_cancellationTokenSource.Token.IsCancellationRequested)
+            var token = _cancellationTokenSource.Token;
+
+            while (!token.IsCancellationRequested)
             {
                 try
                 {
-                    // Check if it's busy
-                    if (IsBusy)
-                        continue;
-
-                    lock (_lockObject)
+                    // Skip the refresh while busy, but still wait below (no busy-spin)
+                    if (!IsBusy)
                     {
-                        // Update memory info
-                        Computer.Memory = _computerService.Memory;
+                        lock (_lockObject)
+                        {
+                            // Update memory info
+                            Computer.Memory = _computerService.Memory;
 
-                        RaisePropertyChanged(() => Computer);
-                        RaisePropertyChanged(() => VirtualMemoryHeader);
+                            RaisePropertyChanged(() => Computer);
+                            RaisePropertyChanged(() => VirtualMemoryHeader);
 
-                        NotificationService.Update(Computer.Memory, IsOptimizationRunning);
+                            NotificationService.Update(Computer.Memory, IsOptimizationRunning);
+                        }
                     }
-
-                    // Delay
-                    if (_cancellationTokenSource.Token.WaitHandle.WaitOne(5000))
-                        break;
                 }
                 catch (Exception e)
                 {
                     Logger.Debug(e);
                 }
+
+                // Delay
+                if (WaitForCancellation(token, 5000))
+                    break;
+            }
+        }
+
+        /// <summary>
+        /// Waits for the specified time or until cancellation is requested.
+        /// </summary>
+        /// <param name="token">The cancellation token.</param>
+        /// <param name="millisecondsTimeout">The time to wait, in milliseconds.</param>
+        /// <returns><c>true</c> if cancellation was requested (or the token source was disposed); otherwise, <c>false</c>.</returns>
+        private static bool WaitForCancellation(CancellationToken token, int millisecondsTimeout)
+        {
+            try
+            {
+                return token.WaitHandle.WaitOne(millisecondsTimeout);
+            }
+            catch (ObjectDisposedException)
+            {
+                // The token source was disposed during shutdown
+                return true;
             }
         }
 
