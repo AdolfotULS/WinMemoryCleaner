@@ -152,13 +152,43 @@ namespace WinMemoryCleaner
         }
 
         /// <summary>
+        /// Disposes every process in the collection. Each <see cref="Process" /> returned by
+        /// GetProcesses/GetProcessesByName holds an OS handle until it is disposed.
+        /// </summary>
+        /// <param name="processes">The processes</param>
+        public static void DisposeProcesses(System.Collections.Generic.IEnumerable<Process> processes)
+        {
+            if (processes == null)
+                return;
+
+            foreach (var process in processes)
+            {
+                if (process == null)
+                    continue;
+
+                try
+                {
+                    process.Dispose();
+                }
+                catch
+                {
+                    // ignored
+                }
+            }
+        }
+
+        /// <summary>
         /// Returns the executable application's path
         /// </summary>
         public static string GetExecutablePath()
         {
             try
             {
-                var path = Process.GetCurrentProcess().MainModule.FileName;
+                string path;
+
+                using (var process = Process.GetCurrentProcess())
+                using (var module = process.MainModule)
+                    path = module.FileName;
 
                 if (!string.IsNullOrEmpty(path) && File.Exists(path))
                     return path;

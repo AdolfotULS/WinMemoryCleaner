@@ -96,7 +96,56 @@ namespace WinMemoryCleaner.Test
 
                 Assert.IsTrue(eventHandlerWasSet || !eventHandlerWasSet);
             }
+
+            [Test]
+            public void CreateNtStatusException_MapsStatusAccessDenied()
+            {
+                // STATUS_ACCESS_DENIED (0xC0000022) maps to ERROR_ACCESS_DENIED (5)
+                var exception = ComputerService.CreateNtStatusException(unchecked((int)0xC0000022));
+
+                Assert.AreEqual(Constants.Windows.SystemErrorCode.ErrorAccessDenied, exception.NativeErrorCode);
+            }
+
+            [Test]
+            public void CreateNtStatusException_MapsStatusPrivilegeNotHeld()
+            {
+                // STATUS_PRIVILEGE_NOT_HELD (0xC0000061) maps to ERROR_PRIVILEGE_NOT_HELD (1314)
+                var exception = ComputerService.CreateNtStatusException(unchecked((int)0xC0000061));
+
+                Assert.AreEqual(1314, exception.NativeErrorCode);
+            }
+
+            [Test]
+            public void CreateNtStatusException_UnmappedStatus_ReportsRawStatus()
+            {
+                // A status with no Win32 equivalent must not produce a misleading message
+                var exception = ComputerService.CreateNtStatusException(unchecked((int)0xC0FFEE01));
+
+                StringAssert.Contains("0xC0FFEE01", exception.Message);
+            }
         }
+
+        #region Helper Tests
+
+        [TestFixture]
+        public class HelperProcessTests
+        {
+            [Test]
+            public void DisposeProcesses_WithNull_DoesNotThrow()
+            {
+                Assert.DoesNotThrow(() => Helper.DisposeProcesses(null));
+            }
+
+            [Test]
+            public void DisposeProcesses_WithNullEntries_DoesNotThrow()
+            {
+                var processes = new[] { System.Diagnostics.Process.GetCurrentProcess(), null };
+
+                Assert.DoesNotThrow(() => Helper.DisposeProcesses(processes));
+            }
+        }
+
+        #endregion
 
         #endregion
 
@@ -250,6 +299,18 @@ namespace WinMemoryCleaner.Test
                 }
             }
 
+            private static void SetIgnoringDisposed(System.Threading.EventWaitHandle handle)
+            {
+                try
+                {
+                    handle.Set();
+                }
+                catch (ObjectDisposedException)
+                {
+                    // The test already finished and released the handle
+                }
+            }
+
             [Test]
             public void Constructor_WithNotifyIcon_DoesNotThrow()
             {
@@ -338,7 +399,159 @@ namespace WinMemoryCleaner.Test
 
                 Assert.DoesNotThrow(() => _notificationService.Dispose());
             }
-            
+
+            [Test]
+            public void Update_AfterDispose_DoesNotThrow()
+            {
+                var memory = new Memory(Mocker.CreateMemoryStatusEx());
+
+                _notificationService.Dispose();
+
+                Assert.DoesNotThrow(() => _notificationService.Update(memory, true));
+                Assert.DoesNotThrow(() => _notificationService.Loading(true));
+                Assert.DoesNotThrow(() => _notificationService.Notify("test"));
+            }
+
+            [Test]
+            public void Update_WhileUiThreadIsBlockedByCaller_DoesNotDeadlock()
+            {
+                // Reproduces the tray deadlock deterministically: a worker holds a lock the UI thread is waiting for,
+                // then updates the tray. The old code blocked on Dispatcher.Invoke here (AB-BA deadlock);
+                // the service must only queue work for the UI thread and return.
+                using (var dispatcherReady = new System.Threading.ManualResetEvent(false))
+                using (var uiBlocked = new System.Threading.ManualResetEvent(false))
+                using (var workerDone = new System.Threading.ManualResetEvent(false))
+                {
+                    System.Windows.Threading.Dispatcher uiDispatcher = null;
+                    NotificationService service = null;
+
+                    var uiThread = new System.Threading.Thread(() =>
+                    {
+                        uiDispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+                        dispatcherReady.Set();
+                        System.Windows.Threading.Dispatcher.Run();
+                    });
+
+                    uiThread.SetApartmentState(System.Threading.ApartmentState.STA);
+                    uiThread.IsBackground = true;
+                    uiThread.Start();
+
+                    try
+                    {
+                        Assert.IsTrue(dispatcherReady.WaitOne(TimeSpan.FromSeconds(5)), "UI dispatcher did not start");
+
+                        // Like in the app, the tray icon is created and owned by the UI thread
+                        // (NotifyIcon sends messages to its owner thread, which must keep pumping)
+                        uiDispatcher.Invoke((Action)(() =>
+                        {
+                            service = new NotificationService(new NotifyIcon());
+                            service.UiDispatcher = uiDispatcher;
+                        }));
+
+                        var memory = new Memory(Mocker.CreateMemoryStatusEx());
+                        var gate = new object();
+                        Exception workerError = null;
+
+                        var worker = new System.Threading.Thread(() =>
+                        {
+                            try
+                            {
+                                lock (gate)
+                                {
+                                    // Make the UI thread wait for the lock this worker holds
+                                    uiDispatcher.BeginInvoke((Action)(() =>
+                                    {
+                                        SetIgnoringDisposed(uiBlocked);
+
+                                        lock (gate)
+                                        {
+                                        }
+                                    }));
+
+                                    uiBlocked.WaitOne(TimeSpan.FromSeconds(5));
+
+                                    service.Update(memory, true);
+                                    service.Loading(true);
+                                    service.Notify("test");
+                                }
+                            }
+                            catch (Exception e)
+                            {
+                                workerError = e;
+                            }
+                            finally
+                            {
+                                // On a failing (deadlocked) run this may complete after the test disposed the event
+                                SetIgnoringDisposed(workerDone);
+                            }
+                        });
+
+                        worker.IsBackground = true;
+                        worker.Start();
+
+                        Assert.IsTrue(workerDone.WaitOne(TimeSpan.FromSeconds(5)), "Tray update blocked the caller: deadlock");
+                        Assert.IsNull(workerError, workerError != null ? workerError.ToString() : string.Empty);
+
+                        // The queued UI work must then run once the UI thread is free
+                        uiDispatcher.Invoke((Action)(() => { }), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                    }
+                    finally
+                    {
+                        // Non-blocking cleanup, so a failing (deadlocked) run cannot hang the test runner
+                        if (uiDispatcher != null)
+                        {
+                            if (service != null)
+                                uiDispatcher.BeginInvoke((Action)(() => service.Dispose()));
+
+                            uiDispatcher.BeginInvokeShutdown(System.Windows.Threading.DispatcherPriority.Normal);
+                        }
+
+                        uiThread.Join(TimeSpan.FromSeconds(5));
+                    }
+                }
+            }
+
+            [Test]
+            public void Update_FromManyThreadsWhileDisposing_CompletesWithoutErrors()
+            {
+                // Regression guard for the tray deadlock: concurrent updates, loading changes and dispose
+                // must neither throw nor block each other
+                var memory = new Memory(Mocker.CreateMemoryStatusEx());
+                var errors = new System.Collections.Concurrent.ConcurrentQueue<Exception>();
+                var threads = new System.Threading.Thread[8];
+
+                for (var i = 0; i < threads.Length; i++)
+                {
+                    var isOptimizing = i % 2 == 0;
+
+                    threads[i] = new System.Threading.Thread(() =>
+                    {
+                        try
+                        {
+                            for (var j = 0; j < 50; j++)
+                            {
+                                _notificationService.Update(memory, isOptimizing);
+                                _notificationService.Loading(isOptimizing);
+                            }
+                        }
+                        catch (Exception e)
+                        {
+                            errors.Enqueue(e);
+                        }
+                    });
+                }
+
+                foreach (var thread in threads)
+                    thread.Start();
+
+                _notificationService.Dispose();
+
+                foreach (var thread in threads)
+                    Assert.IsTrue(thread.Join(TimeSpan.FromSeconds(10)), "A thread did not finish: possible deadlock");
+
+                Assert.IsTrue(errors.IsEmpty, errors.IsEmpty ? string.Empty : errors.ToArray()[0].ToString());
+            }
+
             public void Dispose()
             {
                 // Ensure teardown logic runs when used as IDisposable

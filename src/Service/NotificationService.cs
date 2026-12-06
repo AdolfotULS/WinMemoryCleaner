@@ -36,6 +36,30 @@ namespace WinMemoryCleaner
         private bool _pendingIsOptimizing;
         private bool _isUpdateQueued;
 
+        private Dispatcher _uiDispatcher;
+
+        #endregion
+
+        #region Properties
+
+        /// <summary>
+        /// Gets or sets the UI dispatcher. Defaults to the WPF application dispatcher; tests can set a dedicated one.
+        /// </summary>
+        internal Dispatcher UiDispatcher
+        {
+            get
+            {
+                if (_uiDispatcher != null)
+                    return _uiDispatcher;
+
+                return WpfApplication.Current != null ? WpfApplication.Current.Dispatcher : null;
+            }
+            set
+            {
+                _uiDispatcher = value;
+            }
+        }
+
         #endregion
 
         #region Constructor
@@ -501,7 +525,7 @@ namespace WinMemoryCleaner
         /// <param name="running">if set to <c>true</c> shows loading cursor and disables menu</param>
         public void Loading(bool running)
         {
-            if (WpfApplication.Current == null || WpfApplication.Current.Dispatcher == null)
+            if (UiDispatcher == null)
                 return;
 
             // Asynchronous on purpose: callers may hold their own locks (e.g. while setting IsBusy),
@@ -600,14 +624,16 @@ namespace WinMemoryCleaner
                 return;
 
             // The timer needs a dispatcher; without one (e.g. unit tests) the icon simply does not rotate
-            if (WpfApplication.Current == null || WpfApplication.Current.Dispatcher == null)
+            var dispatcher = UiDispatcher;
+
+            if (dispatcher == null)
                 return;
 
             try
             {
                 _currentRotationAngle = 0;
 
-                _rotationTimer = new DispatcherTimer(DispatcherPriority.Normal, WpfApplication.Current.Dispatcher) { Interval = TimeSpan.FromMilliseconds(200) };
+                _rotationTimer = new DispatcherTimer(DispatcherPriority.Normal, dispatcher) { Interval = TimeSpan.FromMilliseconds(200) };
                 _rotationTimer.Tick += OnRotationTimerTick;
                 _rotationTimer.Start();
             }
@@ -633,9 +659,9 @@ namespace WinMemoryCleaner
         /// </summary>
         /// <param name="action">The action</param>
         /// <returns><c>true</c> if the action ran or was queued; <c>false</c> if it was dropped.</returns>
-        private static bool RunOnUiThread(Action action)
+        private bool RunOnUiThread(Action action)
         {
-            var dispatcher = WpfApplication.Current != null ? WpfApplication.Current.Dispatcher : null;
+            var dispatcher = UiDispatcher;
 
             if (dispatcher == null || dispatcher.CheckAccess())
             {

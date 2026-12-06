@@ -24,7 +24,8 @@ namespace WinMemoryCleaner
         private readonly IComputerService _computerService;
         private readonly IHotkeyService _hotKeyService;
         private bool _isOptimizationKeyValid;
-        private bool _isOptimizationRunning;
+        private volatile bool _isOptimizationRunning; // Read by the monitor threads without a lock
+        private int _optimizationClaimed; // 1 while an optimization is queued or running (see OptimizeAsync)
         private bool _isReiniziliating;
         private DateTimeOffset _lastAutoOptimizationByInterval = DateTimeOffset.Now;
         private DateTimeOffset _lastAutoOptimizationByMemoryUsage = DateTimeOffset.Now;
@@ -818,11 +819,41 @@ namespace WinMemoryCleaner
         {
             get
             {
-                var processes = new ObservableCollection<string>(Process.GetProcesses()
-                    .Where(process => process != null && !process.ProcessName.Equals(Constants.App.Name) && !Settings.ProcessExclusionList.Contains(process.ProcessName, StringComparer.OrdinalIgnoreCase))
-                    .Select(process => process.ProcessName.ToLower(Localizer.Culture).Replace(".exe", string.Empty))
-                    .Distinct()
-                    .OrderBy(name => name));
+                var names = new List<string>();
+                var allProcesses = Process.GetProcesses();
+
+                try
+                {
+                    foreach (var process in allProcesses)
+                    {
+                        if (process == null)
+                            continue;
+
+                        string name;
+
+                        try
+                        {
+                            name = process.ProcessName;
+                        }
+                        catch (InvalidOperationException)
+                        {
+                            // The process exited after the snapshot
+                            continue;
+                        }
+
+                        if (name.Equals(Constants.App.Name) || Settings.ProcessExclusionList.Contains(name, StringComparer.OrdinalIgnoreCase))
+                            continue;
+
+                        names.Add(name.ToLower(Localizer.Culture).Replace(".exe", string.Empty));
+                    }
+                }
+                finally
+                {
+                    // Every Process holds an OS handle; this getter runs each time the list is refreshed
+                    Helper.DisposeProcesses(allProcesses);
+                }
+
+                var processes = new ObservableCollection<string>(names.Distinct().OrderBy(name => name));
 
                 if (!processes.Contains(SelectedProcess, StringComparer.OrdinalIgnoreCase))
                     SelectedProcess = processes.FirstOrDefault();
@@ -1783,6 +1814,23 @@ namespace WinMemoryCleaner
         /// <param name="reason">Optimization reason</param>
         private void Optimize(Enums.Memory.Optimization.Reason reason)
         {
+            try
+            {
+                OptimizeCore(reason);
+            }
+            finally
+            {
+                // Release the slot claimed in OptimizeAsync
+                Interlocked.Exchange(ref _optimizationClaimed, 0);
+            }
+        }
+
+        /// <summary>
+        /// Optimize (runs on a worker thread)
+        /// </summary>
+        /// <param name="reason">Optimization reason</param>
+        private void OptimizeCore(Enums.Memory.Optimization.Reason reason)
+        {
             lock (_lockObject)
             {
                 try
@@ -1851,11 +1899,14 @@ namespace WinMemoryCleaner
         /// <param name="reason">Optimization reason</param>
         private void OptimizeAsync(Enums.Memory.Optimization.Reason reason)
         {
+            // The button, the hotkey and the monitor (schedule/low memory) can all request an optimization at the same time.
+            // IsOptimizationRunning only becomes true once the worker starts, so claim the slot atomically here instead:
+            // a request made while another one is queued or running is ignored rather than queued behind it.
+            if (Interlocked.CompareExchange(ref _optimizationClaimed, 1, 0) != 0)
+                return;
+
             try
             {
-                if (IsOptimizationRunning)
-                    return;
-
                 OptimizationProgressStep = Localizer.String.Optimize;
                 OptimizationProgressValue = 0;
                 OptimizationProgressTotal = (byte)(new BitArray(new[] { (int)Settings.MemoryAreas }).OfType<bool>().Count(x => x) + 1);
@@ -1864,6 +1915,8 @@ namespace WinMemoryCleaner
             }
             catch (Exception e)
             {
+                Interlocked.Exchange(ref _optimizationClaimed, 0);
+
                 Logger.Error(e);
             }
         }

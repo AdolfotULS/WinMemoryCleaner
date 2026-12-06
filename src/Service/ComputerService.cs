@@ -162,7 +162,7 @@ namespace WinMemoryCleaner
         /// </summary>
         /// <param name="status">The NTSTATUS code</param>
         /// <returns>The exception with the equivalent Win32 error code</returns>
-        private static Win32Exception CreateNtStatusException(int status)
+        internal static Win32Exception CreateNtStatusException(int status)
         {
             var error = unchecked((int)NativeMethods.RtlNtStatusToDosError(status));
 
