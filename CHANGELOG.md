@@ -1,3 +1,7 @@
+# Changelog
+
+This fork has no separate releases yet. The history below comes from the [original project](https://github.com/IgorMundstein/WinMemoryCleaner); issue links point there.
+
 ### 3.0.8
 
 **2025-12-13**
