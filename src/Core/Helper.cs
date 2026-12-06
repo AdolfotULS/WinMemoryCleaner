@@ -184,7 +184,11 @@ namespace WinMemoryCleaner
         {
             try
             {
-                var path = Process.GetCurrentProcess().MainModule.FileName;
+                string path;
+
+                using (var process = Process.GetCurrentProcess())
+                using (var module = process.MainModule)
+                    path = module.FileName;
 
                 if (!string.IsNullOrEmpty(path) && File.Exists(path))
                     return path;

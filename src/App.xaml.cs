@@ -28,9 +28,10 @@ namespace WinMemoryCleaner
         private static NotifyIcon _notifyIcon;
         private static readonly List<string> _notifications = new List<string>();
         private static readonly object _showHidelock = new object();
-        private const int ShutdownWatchdogTimeout = 10000; // ms
-        private static System.Threading.Timer _shutdownWatchdog;
+        private const int ShutdownWatchdogTimeout = 10000; // ms before forcing Environment.Exit
+        private const int ShutdownWatchdogKillTimeout = 5000; // ms before terminating the process if Environment.Exit hangs
         private static int _shutdownWatchdogArmed;
+        private static int _processExitHandled;
 
         #endregion
 
@@ -294,12 +295,25 @@ namespace WinMemoryCleaner
         /// <param name="e">The <see cref="EventArgs" /> instance containing the event data.</param>
         private void OnProcessExit(object sender, EventArgs e)
         {
+            // Run once: the shutdown watchdog may call Environment.Exit while a normal exit is already in progress,
+            // and the update process must never be started twice
+            if (Interlocked.Exchange(ref _processExitHandled, 1) != 0)
+                return;
+
             Dispose();
 
             try
             {
-                if (Updater.Process != null)
-                    Process.Start(Updater.Process);
+                var updateProcess = Updater.Process;
+                Updater.Process = null;
+
+                if (updateProcess != null)
+                {
+                    using (Process.Start(updateProcess))
+                    {
+                        // Only the handle is released; the update process keeps running
+                    }
+                }
             }
             catch (Exception ex)
             {
@@ -464,7 +478,8 @@ namespace WinMemoryCleaner
                             }
                         }
 
-                        NativeMethods.AllowSetForegroundWindow(Process.GetCurrentProcess().Id);
+                        using (var currentProcess = Process.GetCurrentProcess())
+                            NativeMethods.AllowSetForegroundWindow(currentProcess.Id);
 
                         // App startup shortcut
                         Helper.StartMenuShortcut(Settings.CreateStartMenuShortcut);
@@ -916,9 +931,30 @@ namespace WinMemoryCleaner
 
             try
             {
-                // Kept in a static field so the timer is not garbage collected before it fires
-                _shutdownWatchdog = new System.Threading.Timer(state =>
+                // A dedicated background thread (not a thread pool timer) so pool starvation cannot delay it.
+                // It dies with the process when the graceful shutdown completes in time.
+                var watchdog = new Thread(() =>
                 {
+                    Thread.Sleep(ShutdownWatchdogTimeout);
+
+                    // Stage 2 is armed first: if Environment.Exit (or the log below) hangs too, terminate the process
+                    var killer = new Thread(() =>
+                    {
+                        Thread.Sleep(ShutdownWatchdogKillTimeout);
+
+                        try
+                        {
+                            using (var process = Process.GetCurrentProcess())
+                                process.Kill();
+                        }
+                        catch
+                        {
+                            // ignored
+                        }
+                    }) { IsBackground = true, Name = "ShutdownWatchdogKill" };
+
+                    killer.Start();
+
                     try
                     {
                         Logger.Warning("Graceful shutdown did not complete in time. Forcing exit.");
@@ -928,8 +964,11 @@ namespace WinMemoryCleaner
                         // ignored
                     }
 
+                    // Raises ProcessExit, so the normal exit cleanup (and a pending update) still runs
                     Environment.Exit(Constants.Windows.SystemErrorCode.ErrorSuccess);
-                }, null, ShutdownWatchdogTimeout, Timeout.Infinite);
+                }) { IsBackground = true, Name = "ShutdownWatchdog" };
+
+                watchdog.Start();
             }
             catch
             {

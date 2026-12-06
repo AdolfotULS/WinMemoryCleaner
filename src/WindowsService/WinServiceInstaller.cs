@@ -142,7 +142,13 @@ namespace WinMemoryCleaner
                     Assembly.GetExecutingAssembly().Location
                 });
 
-                // Kill any remaining process
+                // Kill any remaining process (e.g. the service host), but never this process:
+                // Install() calls Uninstall() first, so killing ourselves would abort the reinstall
+                int currentProcessId;
+
+                using (var currentProcess = Process.GetCurrentProcess())
+                    currentProcessId = currentProcess.Id;
+
                 var remainingProcesses = Process.GetProcessesByName(Constants.App.Name);
 
                 try
@@ -151,7 +157,8 @@ namespace WinMemoryCleaner
                     {
                         try
                         {
-                            process.Kill();
+                            if (process.Id != currentProcessId)
+                                process.Kill();
                         }
                         catch
                         {

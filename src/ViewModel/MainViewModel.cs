@@ -24,7 +24,8 @@ namespace WinMemoryCleaner
         private readonly IComputerService _computerService;
         private readonly IHotkeyService _hotKeyService;
         private bool _isOptimizationKeyValid;
-        private bool _isOptimizationRunning;
+        private volatile bool _isOptimizationRunning; // Read by the monitor threads without a lock
+        private int _optimizationClaimed; // 1 while an optimization is queued or running (see OptimizeAsync)
         private bool _isReiniziliating;
         private DateTimeOffset _lastAutoOptimizationByInterval = DateTimeOffset.Now;
         private DateTimeOffset _lastAutoOptimizationByMemoryUsage = DateTimeOffset.Now;
@@ -1813,6 +1814,23 @@ namespace WinMemoryCleaner
         /// <param name="reason">Optimization reason</param>
         private void Optimize(Enums.Memory.Optimization.Reason reason)
         {
+            try
+            {
+                OptimizeCore(reason);
+            }
+            finally
+            {
+                // Release the slot claimed in OptimizeAsync
+                Interlocked.Exchange(ref _optimizationClaimed, 0);
+            }
+        }
+
+        /// <summary>
+        /// Optimize (runs on a worker thread)
+        /// </summary>
+        /// <param name="reason">Optimization reason</param>
+        private void OptimizeCore(Enums.Memory.Optimization.Reason reason)
+        {
             lock (_lockObject)
             {
                 try
@@ -1881,11 +1899,14 @@ namespace WinMemoryCleaner
         /// <param name="reason">Optimization reason</param>
         private void OptimizeAsync(Enums.Memory.Optimization.Reason reason)
         {
+            // The button, the hotkey and the monitor (schedule/low memory) can all request an optimization at the same time.
+            // IsOptimizationRunning only becomes true once the worker starts, so claim the slot atomically here instead:
+            // a request made while another one is queued or running is ignored rather than queued behind it.
+            if (Interlocked.CompareExchange(ref _optimizationClaimed, 1, 0) != 0)
+                return;
+
             try
             {
-                if (IsOptimizationRunning)
-                    return;
-
                 OptimizationProgressStep = Localizer.String.Optimize;
                 OptimizationProgressValue = 0;
                 OptimizationProgressTotal = (byte)(new BitArray(new[] { (int)Settings.MemoryAreas }).OfType<bool>().Count(x => x) + 1);
@@ -1894,6 +1915,8 @@ namespace WinMemoryCleaner
             }
             catch (Exception e)
             {
+                Interlocked.Exchange(ref _optimizationClaimed, 0);
+
                 Logger.Error(e);
             }
         }
