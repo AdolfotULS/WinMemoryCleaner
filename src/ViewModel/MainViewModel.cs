@@ -1605,7 +1605,17 @@ namespace WinMemoryCleaner
         /// </summary>
         private void MonitorApp()
         {
-            var token = _cancellationTokenSource.Token;
+            CancellationToken token;
+
+            // The token source may already be disposed if the app closes before this thread starts
+            try
+            {
+                token = _cancellationTokenSource.Token;
+            }
+            catch (ObjectDisposedException)
+            {
+                return;
+            }
 
             while (!token.IsCancellationRequested)
             {
@@ -1694,7 +1704,17 @@ namespace WinMemoryCleaner
             // App priority
             App.SetPriority(Settings.RunOnPriority);
 
-            var token = _cancellationTokenSource.Token;
+            CancellationToken token;
+
+            // The token source may already be disposed if the app closes before this thread starts
+            try
+            {
+                token = _cancellationTokenSource.Token;
+            }
+            catch (ObjectDisposedException)
+            {
+                return;
+            }
 
             while (!token.IsCancellationRequested)
             {

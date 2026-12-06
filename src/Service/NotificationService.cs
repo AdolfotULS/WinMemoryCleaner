@@ -83,7 +83,15 @@ namespace WinMemoryCleaner
 
             Update(new Memory());
 
-            _notifyIcon.Visible = true;
+            // Queued after the first update (FIFO), so the icon is never shown before it is set
+            RunOnUiThread(() =>
+            {
+                lock (_disposeLock)
+                {
+                    if (!_disposed)
+                        _notifyIcon.Visible = true;
+                }
+            });
         }
 
         #endregion
@@ -624,26 +632,29 @@ namespace WinMemoryCleaner
         /// Drops it when the dispatcher is shutting down.
         /// </summary>
         /// <param name="action">The action</param>
-        private static void RunOnUiThread(Action action)
+        /// <returns><c>true</c> if the action ran or was queued; <c>false</c> if it was dropped.</returns>
+        private static bool RunOnUiThread(Action action)
         {
             var dispatcher = WpfApplication.Current != null ? WpfApplication.Current.Dispatcher : null;
 
             if (dispatcher == null || dispatcher.CheckAccess())
             {
                 RunSafely(action);
-                return;
+                return true;
             }
 
             if (dispatcher.HasShutdownStarted || dispatcher.HasShutdownFinished)
-                return;
+                return false;
 
             try
             {
                 dispatcher.BeginInvoke(DispatcherPriority.Normal, (Action)(() => RunSafely(action)));
+                return true;
             }
             catch (Exception ex)
             {
                 Logger.Debug(ex);
+                return false;
             }
         }
 
@@ -690,7 +701,14 @@ namespace WinMemoryCleaner
                 _isUpdateQueued = true;
             }
 
-            RunOnUiThread(ApplyPendingUpdate);
+            // If the callback could not be queued, clear the flag so later updates are not blocked forever
+            if (!RunOnUiThread(ApplyPendingUpdate))
+            {
+                lock (_pendingUpdateLock)
+                {
+                    _isUpdateQueued = false;
+                }
+            }
         }
 
         /// <summary>

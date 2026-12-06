@@ -164,7 +164,13 @@ namespace WinMemoryCleaner
         /// <returns>The exception with the equivalent Win32 error code</returns>
         private static Win32Exception CreateNtStatusException(int status)
         {
-            return new Win32Exception(unchecked((int)NativeMethods.RtlNtStatusToDosError(status)));
+            var error = unchecked((int)NativeMethods.RtlNtStatusToDosError(status));
+
+            // ERROR_MR_MID_NOT_FOUND (317) means there is no Win32 equivalent: report the raw NTSTATUS instead of a misleading message
+            if (error == 0 || error == 317)
+                return new Win32Exception(error, string.Format(System.Globalization.CultureInfo.InvariantCulture, "NTSTATUS 0x{0:X8}", status));
+
+            return new Win32Exception(error);
         }
 
         #endregion
