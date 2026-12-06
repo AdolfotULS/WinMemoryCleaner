@@ -112,18 +112,26 @@ namespace WinMemoryCleaner
             {
                 // Processess that blocks service refresh/uninstallation
                 var processesToKill = new[] { "mmc", "procexp", "procexp64", "taskmgr" };
-                var processes = Process.GetProcesses().Where(process => process != null && processesToKill.Contains(process.ProcessName, StringComparer.OrdinalIgnoreCase));
+                var allProcesses = Process.GetProcesses();
 
-                foreach (var process in processes)
+                try
                 {
-                    try
+                    foreach (var process in allProcesses)
                     {
-                        process.Kill();
+                        try
+                        {
+                            if (process != null && processesToKill.Contains(process.ProcessName, StringComparer.OrdinalIgnoreCase))
+                                process.Kill();
+                        }
+                        catch
+                        {
+                            // ignored (includes processes that exited after the snapshot)
+                        }
                     }
-                    catch
-                    {
-                        // ignored
-                    }
+                }
+                finally
+                {
+                    Helper.DisposeProcesses(allProcesses);
                 }
 
                 ManagedInstallerClass.InstallHelper(new[]
@@ -135,18 +143,25 @@ namespace WinMemoryCleaner
                 });
 
                 // Kill any remaining process
-                processes = Process.GetProcessesByName(Constants.App.Name);
+                var remainingProcesses = Process.GetProcessesByName(Constants.App.Name);
 
-                foreach (var process in processes)
+                try
                 {
-                    try
+                    foreach (var process in remainingProcesses)
                     {
-                        process.Kill();
+                        try
+                        {
+                            process.Kill();
+                        }
+                        catch
+                        {
+                            // ignored
+                        }
                     }
-                    catch
-                    {
-                        // ignored
-                    }
+                }
+                finally
+                {
+                    Helper.DisposeProcesses(remainingProcesses);
                 }
             }
         }

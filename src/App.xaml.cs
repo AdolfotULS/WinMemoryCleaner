@@ -28,6 +28,9 @@ namespace WinMemoryCleaner
         private static NotifyIcon _notifyIcon;
         private static readonly List<string> _notifications = new List<string>();
         private static readonly object _showHidelock = new object();
+        private const int ShutdownWatchdogTimeout = 10000; // ms
+        private static System.Threading.Timer _shutdownWatchdog;
+        private static int _shutdownWatchdogArmed;
 
         #endregion
 
@@ -513,19 +516,28 @@ namespace WinMemoryCleaner
                             Logger.EnableConsoleOutput();
 
                             // Kill all other running instances of the application to prevent conflicts and infinite loops
-                            var currentProcess = Process.GetCurrentProcess();
-                            var processes = Process.GetProcessesByName(currentProcess.ProcessName).Where(p => p.Id != currentProcess.Id);
-
-                            foreach (var process in processes)
+                            using (var currentProcess = Process.GetCurrentProcess())
                             {
+                                var processes = Process.GetProcessesByName(currentProcess.ProcessName);
+
                                 try
                                 {
-                                    process.Kill();
-                                    process.WaitForExit(5000); // Wait up to 5 seconds for process to exit
+                                    foreach (var process in processes.Where(p => p.Id != currentProcess.Id))
+                                    {
+                                        try
+                                        {
+                                            process.Kill();
+                                            process.WaitForExit(5000); // Wait up to 5 seconds for process to exit
+                                        }
+                                        catch
+                                        {
+                                            // ignorded
+                                        }
+                                    }
                                 }
-                                catch
+                                finally
                                 {
-                                    // ignorded
+                                    Helper.DisposeProcesses(processes);
                                 }
                             }
 
@@ -611,7 +623,8 @@ namespace WinMemoryCleaner
             // Optimize App Working Set
             try
             {
-                NativeMethods.EmptyWorkingSet(Process.GetCurrentProcess().Handle);
+                using (var process = Process.GetCurrentProcess())
+                    NativeMethods.EmptyWorkingSet(process.Handle);
             }
             catch (Exception)
             {
@@ -813,31 +826,11 @@ namespace WinMemoryCleaner
 
             try
             {
-                var process = Process.GetCurrentProcess();
-
-                try
-                {
-                    process.PriorityBoostEnabled = priorityBoostEnabled;
-                }
-                catch
-                {
-                    // ignored
-                }
-
-                try
-                {
-                    process.PriorityClass = processPriorityClass;
-                }
-                catch
-                {
-                    // ignored
-                }
-
-                foreach (ProcessThread thread in process.Threads)
+                using (var process = Process.GetCurrentProcess())
                 {
                     try
                     {
-                        thread.PriorityBoostEnabled = priorityBoostEnabled;
+                        process.PriorityBoostEnabled = priorityBoostEnabled;
                     }
                     catch
                     {
@@ -846,11 +839,32 @@ namespace WinMemoryCleaner
 
                     try
                     {
-                        thread.PriorityLevel = threadPriorityLevel;
+                        process.PriorityClass = processPriorityClass;
                     }
                     catch
                     {
                         // ignored
+                    }
+
+                    foreach (ProcessThread thread in process.Threads)
+                    {
+                        try
+                        {
+                            thread.PriorityBoostEnabled = priorityBoostEnabled;
+                        }
+                        catch
+                        {
+                            // ignored
+                        }
+
+                        try
+                        {
+                            thread.PriorityLevel = threadPriorityLevel;
+                        }
+                        catch
+                        {
+                            // ignored
+                        }
                     }
                 }
             }
@@ -891,6 +905,39 @@ namespace WinMemoryCleaner
         }
 
         /// <summary>
+        /// Starts a one-shot timer that force-exits the process if a graceful shutdown has not finished in time.
+        /// It runs on a thread pool thread, so it still fires when the UI thread is stuck.
+        /// Environment.Exit still raises ProcessExit, so the normal exit cleanup (and a pending update) still runs.
+        /// </summary>
+        private static void ArmShutdownWatchdog()
+        {
+            if (Interlocked.CompareExchange(ref _shutdownWatchdogArmed, 1, 0) != 0)
+                return;
+
+            try
+            {
+                // Kept in a static field so the timer is not garbage collected before it fires
+                _shutdownWatchdog = new System.Threading.Timer(state =>
+                {
+                    try
+                    {
+                        Logger.Warning("Graceful shutdown did not complete in time. Forcing exit.");
+                    }
+                    catch
+                    {
+                        // ignored
+                    }
+
+                    Environment.Exit(Constants.Windows.SystemErrorCode.ErrorSuccess);
+                }, null, ShutdownWatchdogTimeout, Timeout.Infinite);
+            }
+            catch
+            {
+                // ignored
+            }
+        }
+
+        /// <summary>
         /// Shuts down the app
         /// </summary>
         /// <param name="force">if set to <c>true</c> [force].</param>
@@ -903,6 +950,10 @@ namespace WinMemoryCleaner
                     Environment.Exit(Constants.Windows.SystemErrorCode.ErrorSuccess);
                     return;
                 }
+
+                // If the graceful shutdown stalls (e.g. the UI thread is blocked), force the exit instead of
+                // leaving a process that only Task Manager can end
+                ArmShutdownWatchdog();
 
                 // Application.Shutdown must run on the UI thread. Callers such as the updater run on
                 // background threads, where calling it directly throws and ends in a hard Environment.Exit.

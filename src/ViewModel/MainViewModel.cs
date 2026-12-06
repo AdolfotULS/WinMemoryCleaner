@@ -818,11 +818,41 @@ namespace WinMemoryCleaner
         {
             get
             {
-                var processes = new ObservableCollection<string>(Process.GetProcesses()
-                    .Where(process => process != null && !process.ProcessName.Equals(Constants.App.Name) && !Settings.ProcessExclusionList.Contains(process.ProcessName, StringComparer.OrdinalIgnoreCase))
-                    .Select(process => process.ProcessName.ToLower(Localizer.Culture).Replace(".exe", string.Empty))
-                    .Distinct()
-                    .OrderBy(name => name));
+                var names = new List<string>();
+                var allProcesses = Process.GetProcesses();
+
+                try
+                {
+                    foreach (var process in allProcesses)
+                    {
+                        if (process == null)
+                            continue;
+
+                        string name;
+
+                        try
+                        {
+                            name = process.ProcessName;
+                        }
+                        catch (InvalidOperationException)
+                        {
+                            // The process exited after the snapshot
+                            continue;
+                        }
+
+                        if (name.Equals(Constants.App.Name) || Settings.ProcessExclusionList.Contains(name, StringComparer.OrdinalIgnoreCase))
+                            continue;
+
+                        names.Add(name.ToLower(Localizer.Culture).Replace(".exe", string.Empty));
+                    }
+                }
+                finally
+                {
+                    // Every Process holds an OS handle; this getter runs each time the list is refreshed
+                    Helper.DisposeProcesses(allProcesses);
+                }
+
+                var processes = new ObservableCollection<string>(names.Distinct().OrderBy(name => name));
 
                 if (!processes.Contains(SelectedProcess, StringComparer.OrdinalIgnoreCase))
                     SelectedProcess = processes.FirstOrDefault();

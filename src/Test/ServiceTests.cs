@@ -96,7 +96,56 @@ namespace WinMemoryCleaner.Test
 
                 Assert.IsTrue(eventHandlerWasSet || !eventHandlerWasSet);
             }
+
+            [Test]
+            public void CreateNtStatusException_MapsStatusAccessDenied()
+            {
+                // STATUS_ACCESS_DENIED (0xC0000022) maps to ERROR_ACCESS_DENIED (5)
+                var exception = ComputerService.CreateNtStatusException(unchecked((int)0xC0000022));
+
+                Assert.AreEqual(Constants.Windows.SystemErrorCode.ErrorAccessDenied, exception.NativeErrorCode);
+            }
+
+            [Test]
+            public void CreateNtStatusException_MapsStatusPrivilegeNotHeld()
+            {
+                // STATUS_PRIVILEGE_NOT_HELD (0xC0000061) maps to ERROR_PRIVILEGE_NOT_HELD (1314)
+                var exception = ComputerService.CreateNtStatusException(unchecked((int)0xC0000061));
+
+                Assert.AreEqual(1314, exception.NativeErrorCode);
+            }
+
+            [Test]
+            public void CreateNtStatusException_UnmappedStatus_ReportsRawStatus()
+            {
+                // A status with no Win32 equivalent must not produce a misleading message
+                var exception = ComputerService.CreateNtStatusException(unchecked((int)0xC0FFEE01));
+
+                StringAssert.Contains("0xC0FFEE01", exception.Message);
+            }
         }
+
+        #region Helper Tests
+
+        [TestFixture]
+        public class HelperProcessTests
+        {
+            [Test]
+            public void DisposeProcesses_WithNull_DoesNotThrow()
+            {
+                Assert.DoesNotThrow(() => Helper.DisposeProcesses(null));
+            }
+
+            [Test]
+            public void DisposeProcesses_WithNullEntries_DoesNotThrow()
+            {
+                var processes = new[] { System.Diagnostics.Process.GetCurrentProcess(), null };
+
+                Assert.DoesNotThrow(() => Helper.DisposeProcesses(processes));
+            }
+        }
+
+        #endregion
 
         #endregion
 
@@ -338,7 +387,60 @@ namespace WinMemoryCleaner.Test
 
                 Assert.DoesNotThrow(() => _notificationService.Dispose());
             }
-            
+
+            [Test]
+            public void Update_AfterDispose_DoesNotThrow()
+            {
+                var memory = new Memory(Mocker.CreateMemoryStatusEx());
+
+                _notificationService.Dispose();
+
+                Assert.DoesNotThrow(() => _notificationService.Update(memory, true));
+                Assert.DoesNotThrow(() => _notificationService.Loading(true));
+                Assert.DoesNotThrow(() => _notificationService.Notify("test"));
+            }
+
+            [Test]
+            public void Update_FromManyThreadsWhileDisposing_CompletesWithoutErrors()
+            {
+                // Regression guard for the tray deadlock: concurrent updates, loading changes and dispose
+                // must neither throw nor block each other
+                var memory = new Memory(Mocker.CreateMemoryStatusEx());
+                var errors = new System.Collections.Concurrent.ConcurrentQueue<Exception>();
+                var threads = new System.Threading.Thread[8];
+
+                for (var i = 0; i < threads.Length; i++)
+                {
+                    var isOptimizing = i % 2 == 0;
+
+                    threads[i] = new System.Threading.Thread(() =>
+                    {
+                        try
+                        {
+                            for (var j = 0; j < 50; j++)
+                            {
+                                _notificationService.Update(memory, isOptimizing);
+                                _notificationService.Loading(isOptimizing);
+                            }
+                        }
+                        catch (Exception e)
+                        {
+                            errors.Enqueue(e);
+                        }
+                    });
+                }
+
+                foreach (var thread in threads)
+                    thread.Start();
+
+                _notificationService.Dispose();
+
+                foreach (var thread in threads)
+                    Assert.IsTrue(thread.Join(TimeSpan.FromSeconds(10)), "A thread did not finish: possible deadlock");
+
+                Assert.IsTrue(errors.IsEmpty, errors.IsEmpty ? string.Empty : errors.ToArray()[0].ToString());
+            }
+
             public void Dispose()
             {
                 // Ensure teardown logic runs when used as IDisposable

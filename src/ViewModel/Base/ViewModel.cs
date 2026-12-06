@@ -10,7 +10,8 @@ namespace WinMemoryCleaner
     {
         #region Fields
 
-        private bool _isBusy;
+        // Written by command/optimization threads and polled by the background monitor loops without a lock
+        private volatile bool _isBusy;
 
         #endregion
 
