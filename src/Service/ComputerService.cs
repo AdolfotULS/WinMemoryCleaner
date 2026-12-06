@@ -112,8 +112,6 @@ namespace WinMemoryCleaner
         /// <returns></returns>
         private bool SetIncreasePrivilege(string privilegeName)
         {
-            var result = false;
-
             using (var current = WindowsIdentity.GetCurrent(TokenAccessLevels.Query | TokenAccessLevels.AdjustPrivileges))
             {
                 Structs.Windows.TokenPrivileges newState;
@@ -122,17 +120,51 @@ namespace WinMemoryCleaner
                 newState.Attr = Constants.Windows.PrivilegeAttribute.Enabled;
 
                 // Retrieves the uid used on a specified system to locally represent the specified privilege name
-                if (NativeMethods.LookupPrivilegeValue(null, privilegeName, ref newState.Luid))
+                if (!NativeMethods.LookupPrivilegeValue(null, privilegeName, ref newState.Luid))
                 {
-                    // Enables or disables privileges in a specified access token
-                    result = NativeMethods.AdjustTokenPrivileges(current.Token, false, ref newState, 0, IntPtr.Zero, IntPtr.Zero);
+                    Logger.Error(new Win32Exception(Marshal.GetLastWin32Error()));
+                    return false;
                 }
 
-                if (!result)
-                    Logger.Error(new Win32Exception(Marshal.GetLastWin32Error()));
-            }
+                // Enables or disables privileges in a specified access token.
+                // It returns TRUE even when the privilege is not held, reporting ERROR_NOT_ALL_ASSIGNED via GetLastError,
+                // so the last error must be read immediately and checked in both cases.
+                var adjusted = NativeMethods.AdjustTokenPrivileges(current.Token, false, ref newState, 0, IntPtr.Zero, IntPtr.Zero);
+                var error = Marshal.GetLastWin32Error();
 
-            return result;
+                if (!adjusted || error == Constants.Windows.SystemErrorCode.ErrorNotAllAssigned)
+                {
+                    Logger.Error(new Win32Exception(error));
+                    return false;
+                }
+
+                return true;
+            }
+        }
+
+        /// <summary>
+        /// Throws a <see cref="Win32Exception" /> when an NTSTATUS code (returned by Nt* functions) indicates failure.
+        /// NTSTATUS values are not Win32 error codes and Nt* functions do not set the last Win32 error,
+        /// so the status itself is converted instead of reading GetLastError.
+        /// </summary>
+        /// <param name="status">The NTSTATUS code</param>
+        private static void ThrowIfNtStatusFailed(int status)
+        {
+            // NT_SUCCESS: success and informational codes are non-negative
+            if (status >= 0)
+                return;
+
+            throw CreateNtStatusException(status);
+        }
+
+        /// <summary>
+        /// Creates a <see cref="Win32Exception" /> from an NTSTATUS code.
+        /// </summary>
+        /// <param name="status">The NTSTATUS code</param>
+        /// <returns>The exception with the equivalent Win32 error code</returns>
+        private static Win32Exception CreateNtStatusException(int status)
+        {
+            return new Win32Exception(unchecked((int)NativeMethods.RtlNtStatusToDosError(status)));
         }
 
         #endregion
@@ -466,7 +498,7 @@ namespace WinMemoryCleaner
             if (!SetIncreasePrivilege(Constants.Windows.Privilege.SeProfSingleProcessName))
                 throw new Exception(string.Format(Localizer.Culture, Localizer.String.ErrorAdminPrivilegeRequired, Constants.Windows.Privilege.SeProfSingleProcessName));
 
-            var handle = GCHandle.Alloc(0);
+            var handle = default(GCHandle);
 
             try
             {
@@ -474,8 +506,7 @@ namespace WinMemoryCleaner
 
                 handle = GCHandle.Alloc(memoryCombineInformationEx, GCHandleType.Pinned);
 
-                if (NativeMethods.NtSetSystemInformation(Constants.Windows.SystemInformationClass.SystemCombinePhysicalMemoryInformation, handle.AddrOfPinnedObject(), (uint)Marshal.SizeOf(memoryCombineInformationEx)) != Constants.Windows.SystemErrorCode.ErrorSuccess)
-                    throw new Win32Exception(Marshal.GetLastWin32Error());
+                ThrowIfNtStatusFailed(NativeMethods.NtSetSystemInformation(Constants.Windows.SystemInformationClass.SystemCombinePhysicalMemoryInformation, handle.AddrOfPinnedObject(), (uint)Marshal.SizeOf(memoryCombineInformationEx)));
             }
             finally
             {
@@ -590,8 +621,7 @@ namespace WinMemoryCleaner
 
             try
             {
-                if (NativeMethods.NtSetSystemInformation(Constants.Windows.SystemInformationClass.SystemMemoryListInformation, handle.AddrOfPinnedObject(), (uint)Marshal.SizeOf(Constants.Windows.SystemMemoryListCommand.MemoryFlushModifiedList)) != Constants.Windows.SystemErrorCode.ErrorSuccess)
-                    throw new Win32Exception(Marshal.GetLastWin32Error());
+                ThrowIfNtStatusFailed(NativeMethods.NtSetSystemInformation(Constants.Windows.SystemInformationClass.SystemMemoryListInformation, handle.AddrOfPinnedObject(), (uint)Marshal.SizeOf(Constants.Windows.SystemMemoryListCommand.MemoryFlushModifiedList)));
             }
             finally
             {
@@ -616,8 +646,7 @@ namespace WinMemoryCleaner
             if (!OperatingSystem.HasRegistryHive)
                 throw new Exception(string.Format(Localizer.Culture, Localizer.String.ErrorMemoryAreaOptimizationNotSupported, Localizer.String.RegistryCache));
 
-            if (NativeMethods.NtSetSystemInformation(Constants.Windows.SystemInformationClass.SystemRegistryReconciliationInformation, IntPtr.Zero, 0) != Constants.Windows.SystemErrorCode.ErrorSuccess)
-                throw new Win32Exception(Marshal.GetLastWin32Error());
+            ThrowIfNtStatusFailed(NativeMethods.NtSetSystemInformation(Constants.Windows.SystemInformationClass.SystemRegistryReconciliationInformation, IntPtr.Zero, 0));
         }
 
         /// <summary>
@@ -639,8 +668,7 @@ namespace WinMemoryCleaner
 
             try
             {
-                if (NativeMethods.NtSetSystemInformation(Constants.Windows.SystemInformationClass.SystemMemoryListInformation, handle.AddrOfPinnedObject(), (uint)Marshal.SizeOf(memoryPurgeStandbyList)) != Constants.Windows.SystemErrorCode.ErrorSuccess)
-                    throw new Win32Exception(Marshal.GetLastWin32Error());
+                ThrowIfNtStatusFailed(NativeMethods.NtSetSystemInformation(Constants.Windows.SystemInformationClass.SystemMemoryListInformation, handle.AddrOfPinnedObject(), (uint)Marshal.SizeOf(memoryPurgeStandbyList)));
             }
             finally
             {
@@ -669,7 +697,7 @@ namespace WinMemoryCleaner
             if (!SetIncreasePrivilege(Constants.Windows.Privilege.SeIncreaseQuotaName))
                 throw new Exception(string.Format(Localizer.Culture, Localizer.String.ErrorAdminPrivilegeRequired, Constants.Windows.Privilege.SeIncreaseQuotaName));
 
-            var handle = GCHandle.Alloc(0);
+            var handle = default(GCHandle);
 
             try
             {
@@ -682,8 +710,7 @@ namespace WinMemoryCleaner
 
                 handle = GCHandle.Alloc(systemFileCacheInformation, GCHandleType.Pinned);
 
-                if (NativeMethods.NtSetSystemInformation(Constants.Windows.SystemInformationClass.SystemFileCacheInformation, handle.AddrOfPinnedObject(), (uint)Marshal.SizeOf(systemFileCacheInformation)) != Constants.Windows.SystemErrorCode.ErrorSuccess)
-                    throw new Win32Exception(Marshal.GetLastWin32Error());
+                ThrowIfNtStatusFailed(NativeMethods.NtSetSystemInformation(Constants.Windows.SystemInformationClass.SystemFileCacheInformation, handle.AddrOfPinnedObject(), (uint)Marshal.SizeOf(systemFileCacheInformation)));
             }
             finally
             {
@@ -721,14 +748,19 @@ namespace WinMemoryCleaner
                 if (!SetIncreasePrivilege(Constants.Windows.Privilege.SeDebugName))
                     throw new Exception(string.Format(Localizer.Culture, Localizer.String.ErrorAdminPrivilegeRequired, Constants.Windows.Privilege.SeDebugName));
 
-                var processes = Process.GetProcesses().Where(process => process != null && !Settings.ProcessExclusionList.Contains(process.ProcessName, StringComparer.OrdinalIgnoreCase));
-
-                foreach (var process in processes)
+                // Every Process returned by GetProcesses holds a handle, so all of them (excluded ones too) are disposed
+                foreach (var process in Process.GetProcesses())
                 {
+                    if (process == null)
+                        continue;
+
                     using (process)
                     {
                         try
                         {
+                            if (Settings.ProcessExclusionList.Contains(process.ProcessName, StringComparer.OrdinalIgnoreCase))
+                                continue;
+
                             if (!NativeMethods.EmptyWorkingSet(process.Handle))
                                 throw new Win32Exception(Marshal.GetLastWin32Error());
                         }
@@ -751,23 +783,20 @@ namespace WinMemoryCleaner
             {
                 // Check privilege
                 if (!SetIncreasePrivilege(Constants.Windows.Privilege.SeProfSingleProcessName))
-                    throw new Exception(string.Format(Localizer.Culture, Localizer.String.ErrorAdminPrivilegeRequired, Constants.Windows.Privilege.SeDebugName));
+                    throw new Exception(string.Format(Localizer.Culture, Localizer.String.ErrorAdminPrivilegeRequired, Constants.Windows.Privilege.SeProfSingleProcessName));
 
                 var handle = GCHandle.Alloc(Constants.Windows.SystemMemoryListCommand.MemoryEmptyWorkingSets, GCHandleType.Pinned);
 
                 try
                 {
-                    if (NativeMethods.NtSetSystemInformation(Constants.Windows.SystemInformationClass.SystemMemoryListInformation, handle.AddrOfPinnedObject(), (uint)Marshal.SizeOf(Constants.Windows.SystemMemoryListCommand.MemoryEmptyWorkingSets)) != Constants.Windows.SystemErrorCode.ErrorSuccess)
+                    var status = NativeMethods.NtSetSystemInformation(Constants.Windows.SystemInformationClass.SystemMemoryListInformation, handle.AddrOfPinnedObject(), (uint)Marshal.SizeOf(Constants.Windows.SystemMemoryListCommand.MemoryEmptyWorkingSets));
+
+                    if (status < 0)
                     {
-                        var e = new Win32Exception(Marshal.GetLastWin32Error());
+                        if (errors.Length > 0)
+                            errors.Append(" | ");
 
-                        if (e != null)
-                        {
-                            if (errors.Length > 0)
-                                errors.Append(" | ");
-
-                            errors.Append(e.GetMessage());
-                        }
+                        errors.Append(CreateNtStatusException(status).GetMessage());
                     }
                 }
                 finally

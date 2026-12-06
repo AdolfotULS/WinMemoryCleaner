@@ -74,6 +74,10 @@ namespace WinMemoryCleaner
         [DllImport("ntdll.dll", SetLastError = true)]
         internal static extern int NtSetSystemInformation(int SystemInformationClass, IntPtr SystemInformation, uint SystemInformationLength);
 
+        // Converts an NTSTATUS code (returned by Nt* functions) to the equivalent Win32 error code
+        [DllImport("ntdll.dll")]
+        internal static extern uint RtlNtStatusToDosError(int Status);
+
         [DllImport("user32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
         internal static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);

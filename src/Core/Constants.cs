@@ -156,6 +156,7 @@ namespace WinMemoryCleaner
             public static class SystemErrorCode
             {
                 public const int ErrorAccessDenied = 5; // (ERROR_ACCESS_DENIED) Access is denied
+                public const int ErrorNotAllAssigned = 1300; // (ERROR_NOT_ALL_ASSIGNED) Not all privileges or groups referenced are assigned to the caller
                 public const int ErrorSuccess = 0; // (ERROR_SUCCESS) The operation completed successfully
             }
 

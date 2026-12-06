@@ -1,7 +1,8 @@
 ﻿using System;
-using System.Linq;
 using System.ServiceProcess;
-using System.Timers;
+using System.Threading;
+using Timer = System.Timers.Timer;
+using ElapsedEventArgs = System.Timers.ElapsedEventArgs;
 
 namespace WinMemoryCleaner
 {
@@ -15,6 +16,7 @@ namespace WinMemoryCleaner
         private DateTimeOffset _lastAutoOptimizationByInterval = DateTimeOffset.Now;
         private DateTimeOffset _lastAutoOptimizationByMemoryUsage = DateTimeOffset.Now;
         private readonly Timer _timer = new Timer(60000);
+        private int _isRunning;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="WinService" /> class.
@@ -44,7 +46,7 @@ namespace WinMemoryCleaner
         {
             get
             {
-                return ServiceController.GetServices().Any(sc => string.Equals(sc.ServiceName, Constants.App.Name, StringComparison.OrdinalIgnoreCase));
+                return Status != Enums.ServiceStatus.NotInstalled;
             }
         }
 
@@ -58,15 +60,15 @@ namespace WinMemoryCleaner
         {
             get
             {
+                // Open only this service by name instead of enumerating (and leaking) a ServiceController per installed service.
+                // Reading Status throws InvalidOperationException when the service does not exist.
                 try
                 {
-                    using (var service = ServiceController.GetServices().First(sc => string.Equals(sc.ServiceName, Constants.App.Name, StringComparison.OrdinalIgnoreCase)))
+                    using (var service = new ServiceController(Constants.App.Name))
                     {
-                        service.Refresh();
-
                         return (Enums.ServiceStatus)service.Status;
                     }
-                } 
+                }
                 catch
                 {
                     return Enums.ServiceStatus.NotInstalled;
@@ -109,6 +111,31 @@ namespace WinMemoryCleaner
         /// <param name="sender"></param>
         /// <param name="e"></param>
         private void OnTimer(object sender, ElapsedEventArgs e)
+        {
+            // System.Timers.Timer raises Elapsed on the thread pool even if the previous run is still going
+            // (an optimization can take longer than the interval), so skip overlapping runs
+            if (Interlocked.CompareExchange(ref _isRunning, 1, 0) != 0)
+                return;
+
+            try
+            {
+                OptimizeIfNeeded();
+            }
+            catch (Exception ex)
+            {
+                // System.Timers.Timer silently swallows exceptions thrown by Elapsed handlers
+                Logger.Error(ex);
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _isRunning, 0);
+            }
+        }
+
+        /// <summary>
+        /// Updates the memory info and runs an automatic optimization when its conditions are met
+        /// </summary>
+        private void OptimizeIfNeeded()
         {
             // App priority
             App.SetPriority(Settings.RunOnPriority);
