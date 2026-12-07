@@ -19,7 +19,7 @@ namespace WinMemoryCleaner
             public const string KeyFile = "WinMemoryCleaner.snk";
             public const string License = "GPL-3.0";
             public const string LocalizationResourcePath = EmbeddedResourcePath + "Localization.";
-            public const string Name = "WinMemoryCleaner";
+            public const string Name = "WinMemoryCleaner-Reloaded";
             public const string Shortcut = "Windows Memory Cleaner.lnk";
             public const string ThemesResourcePath = EmbeddedResourcePath + "Themes.";
             public const string Title = "Windows Memory Cleaner";
@@ -71,14 +71,14 @@ namespace WinMemoryCleaner
 
             public static class Repository
             {
-                private const string GitHub = "https://github.com/AdolfotULS/WinMemoryCleaner";
-                private const string GitHubRaw = "https://raw.githubusercontent.com/AdolfotULS/WinMemoryCleaner/main";
+                private const string GitHub = "https://github.com/AdolfotULS/WinMemoryCleaner-Reloaded";
+                private const string GitHubRaw = "https://raw.githubusercontent.com/AdolfotULS/WinMemoryCleaner-Reloaded/main";
 
                 public static readonly Uri AboutUri = new Uri(GitHub + "?tab=readme-ov-file#windows-memory-cleaner-fork");
                 public static readonly Uri AssemblyInfoUri = new Uri(GitHubRaw + "/src/Properties/AssemblyInfo.cs");
                 public static readonly Uri DownloadUri = new Uri(GitHub + "?tab=readme-ov-file#get-the-app");
-                public static readonly Uri LatestExeUri = new Uri(GitHub + "/releases/latest/download/WinMemoryCleaner.exe");
-                public static readonly Uri LatestSha256Uri = new Uri(GitHub + "/releases/latest/download/WinMemoryCleaner.exe.sha256");
+                public static readonly Uri LatestExeUri = new Uri(GitHub + "/releases/latest/download/WinMemoryCleaner-Reloaded.exe");
+                public static readonly Uri LatestSha256Uri = new Uri(GitHub + "/releases/latest/download/WinMemoryCleaner-Reloaded.exe.sha256");
                 public static readonly Uri Uri = new Uri(GitHub);
             }
         }

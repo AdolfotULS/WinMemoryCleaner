@@ -147,7 +147,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: winmemorycleaner-${{ steps.version.outputs.new_tag }}
-          path: src\bin\Release\WinMemoryCleaner.exe
+          path: src\bin\Release\WinMemoryCleaner-Reloaded.exe
           if-no-files-found: error
 
       - name: Submit to SignPath (release cert)
@@ -168,20 +168,20 @@ jobs:
         shell: pwsh
         run: |
           Write-Host "::warning::SignPath signing skipped for ${{ github.repository }}; releasing the unsigned build."
-          Copy-Item -Path "src\bin\Release\WinMemoryCleaner.exe" -Destination "WinMemoryCleaner.exe" -Force
+          Copy-Item -Path "src\bin\Release\WinMemoryCleaner-Reloaded.exe" -Destination "WinMemoryCleaner-Reloaded.exe" -Force
 
       - name: Create ZIP archive
         shell: pwsh
         run: |
-          Compress-Archive -Path "WinMemoryCleaner.exe", "README.md", "CHANGELOG.md" -DestinationPath WinMemoryCleaner.zip
+          Compress-Archive -Path "WinMemoryCleaner-Reloaded.exe", "README.md", "CHANGELOG.md" -DestinationPath WinMemoryCleaner-Reloaded.zip
 
       - name: Upload release artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: winmemorycleaner-release-${{ steps.version.outputs.new_tag }}
           path: |
-            WinMemoryCleaner.exe
-            WinMemoryCleaner.zip
+            WinMemoryCleaner-Reloaded.exe
+            WinMemoryCleaner-Reloaded.zip
           retention-days: 30
 
   release:
@@ -203,15 +203,15 @@ jobs:
         shell: pwsh
         working-directory: release_artifacts
         run: |
-          Get-FileHash -Algorithm SHA256 -Path "WinMemoryCleaner.exe", "WinMemoryCleaner.zip" | ForEach-Object {
+          Get-FileHash -Algorithm SHA256 -Path "WinMemoryCleaner-Reloaded.exe", "WinMemoryCleaner-Reloaded.zip" | ForEach-Object {
             $_.Hash.ToLower() + "  " + (Split-Path -Leaf $_.Path)
           } | Out-File -FilePath "checksums.txt" -Encoding utf8
           Write-Host "Generated checksums.txt:"; cat checksums.txt
           # Single-line lowercase hex SHA256 of the EXE, consumed by the in-app updater
-          # (releases/latest/download/WinMemoryCleaner.exe.sha256).
-          $exeHash = (Get-FileHash -Algorithm SHA256 -Path "WinMemoryCleaner.exe").Hash.ToLowerInvariant()
-          [System.IO.File]::WriteAllText((Join-Path (Get-Location) "WinMemoryCleaner.exe.sha256"), $exeHash, (New-Object System.Text.UTF8Encoding($false)))
-          Write-Host "WinMemoryCleaner.exe.sha256: $exeHash"
+          # (releases/latest/download/WinMemoryCleaner-Reloaded.exe.sha256).
+          $exeHash = (Get-FileHash -Algorithm SHA256 -Path "WinMemoryCleaner-Reloaded.exe").Hash.ToLowerInvariant()
+          [System.IO.File]::WriteAllText((Join-Path (Get-Location) "WinMemoryCleaner-Reloaded.exe.sha256"), $exeHash, (New-Object System.Text.UTF8Encoding($false)))
+          Write-Host "WinMemoryCleaner-Reloaded.exe.sha256: $exeHash"
       - name: Create or reuse version tag
         shell: pwsh
         run: |
@@ -273,9 +273,9 @@ jobs:
             **${{ steps.commit_date.outputs.date }}**
             ${{ steps.formatted_message.outputs.body }}
           files: |
-            release_artifacts/WinMemoryCleaner.exe
-            release_artifacts/WinMemoryCleaner.zip
-            release_artifacts/WinMemoryCleaner.exe.sha256
+            release_artifacts/WinMemoryCleaner-Reloaded.exe
+            release_artifacts/WinMemoryCleaner-Reloaded.zip
+            release_artifacts/WinMemoryCleaner-Reloaded.exe.sha256
             release_artifacts/checksums.txt
           draft: true
           generate_release_notes: false

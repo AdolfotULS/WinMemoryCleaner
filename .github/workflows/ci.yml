@@ -131,7 +131,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: winmemorycleaner-${{ steps.version.outputs.app_version }}
-          path: src\bin\Release\WinMemoryCleaner.exe
+          path: src\bin\Release\WinMemoryCleaner-Reloaded.exe
           if-no-files-found: error
 
       - name: Submit to SignPath (Develop CI Signing)
@@ -152,7 +152,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: winmemorycleaner-${{ steps.version.outputs.app_version }}-signed
-          path: WinMemoryCleaner.exe
+          path: WinMemoryCleaner-Reloaded.exe
           retention-days: 30
 
       - name: Determine Test Artifact
@@ -183,8 +183,8 @@ jobs:
       - name: Run UI Test
         shell: pwsh
         run: |
-          $appPath = ".\WinMemoryCleaner.exe"
-          $appName = "WinMemoryCleaner"
+          $appPath = ".\WinMemoryCleaner-Reloaded.exe"
+          $appName = "WinMemoryCleaner-Reloaded"
           $screenshotPath = ".\screenshot-${{ matrix.os }}.png"
           
           $process = Start-Process -FilePath $appPath -PassThru

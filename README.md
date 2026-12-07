@@ -1,10 +1,10 @@
 # Windows Memory Cleaner (fork)
 
-[![](https://img.shields.io/badge/WINDOWS-XP%20%E2%80%93%2011-blue?style=for-the-badge)](#windows-memory-cleaner-fork) [![](https://img.shields.io/badge/SERVER-2003%20%E2%80%93%202025-blue?style=for-the-badge)](#windows-memory-cleaner-fork) [![](https://img.shields.io/github/license/AdolfotULS/WinMemoryCleaner?color=2ea44f&style=for-the-badge)](/LICENSE)
+[![](https://img.shields.io/badge/WINDOWS-XP%20%E2%80%93%2011-blue?style=for-the-badge)](#windows-memory-cleaner-fork) [![](https://img.shields.io/badge/SERVER-2003%20%E2%80%93%202025-blue?style=for-the-badge)](#windows-memory-cleaner-fork) [![](https://img.shields.io/github/license/AdolfotULS/WinMemoryCleaner-Reloaded?color=2ea44f&style=for-the-badge)](/LICENSE)
 
 A small, portable Windows app that frees RAM using documented Windows API calls. No installer. Needs administrator rights.
 
-> **This is a fork.** The original project is [IgorMundstein/WinMemoryCleaner](https://github.com/IgorMundstein/WinMemoryCleaner), created by **Igor Mundstein**. This fork adds stability and security fixes (handle leaks, shutdown hangs, tray icon deadlocks) and merges reviewed pull requests from the original repository. It is not an official release channel.
+> **WinMemoryCleaner-Reloaded is a fork.** The original project is [IgorMundstein/WinMemoryCleaner](https://github.com/IgorMundstein/WinMemoryCleaner), created by **Igor Mundstein**. This fork adds stability and security fixes (handle leaks, shutdown hangs, tray icon deadlocks) and merges reviewed pull requests from the original repository. It is not an official release channel.
 
 [![](./docs/assets/images/main-window.png)](#windows-memory-cleaner-fork)
 
@@ -26,7 +26,7 @@ This fork has no published releases yet. Build it from source:
 
 1. Install Visual Studio (or Build Tools) with the .NET Framework 4.x targeting packs.
 2. Open `src/WinMemoryCleaner.sln`.
-3. Build in `Release`. The output is a single `WinMemoryCleaner.exe`.
+3. Build in `Release`. The output is a single `WinMemoryCleaner-Reloaded.exe`.
 
 Command-line build:
 
@@ -83,7 +83,7 @@ Run as administrator.
 **Optimize without the window** (any combination):
 
 ```cmd
-WinMemoryCleaner.exe /ModifiedFileCache /StandbyList /WorkingSet
+WinMemoryCleaner-Reloaded.exe /ModifiedFileCache /StandbyList /WorkingSet
 ```
 
 Options: `/CombinedPageList`, `/ModifiedFileCache`, `/ModifiedPageList`, `/RegistryCache`, `/StandbyList` or `/StandbyListLowPriority`, `/SystemFileCache`, `/WorkingSet`.
@@ -91,14 +91,14 @@ Options: `/CombinedPageList`, `/ModifiedFileCache`, `/ModifiedPageList`, `/Regis
 **Windows service** (runs in the background with your saved settings):
 
 ```cmd
-WinMemoryCleaner.exe /Install
-WinMemoryCleaner.exe /Uninstall
+WinMemoryCleaner-Reloaded.exe /Install
+WinMemoryCleaner-Reloaded.exe /Uninstall
 ```
 
 **Reset to factory defaults** (closes stuck windows, resets settings except language, turns off auto update):
 
 ```cmd
-WinMemoryCleaner.exe /Reset
+WinMemoryCleaner-Reloaded.exe /Reset
 ```
 
 ## Troubleshooting
@@ -113,7 +113,7 @@ The app needs administrator rights and creates a startup task, so some antivirus
 
 ### The app crashes or will not open
 
-Run `WinMemoryCleaner.exe /Reset` as administrator (see [Command line](#command-line)).
+Run `WinMemoryCleaner-Reloaded.exe /Reset` as administrator (see [Command line](#command-line)).
 
 ### Logs
 
@@ -146,7 +146,7 @@ Language files live in [`src/Resources/Localization`](/src/Resources/Localizatio
 To test a translation without rebuilding:
 
 1. Find your locale name at [ss64.com/locale.html](https://ss64.com/locale.html).
-2. Save the file as `{locale-name}.json` (UTF-8) next to `WinMemoryCleaner.exe`.
+2. Save the file as `{locale-name}.json` (UTF-8) next to `WinMemoryCleaner-Reloaded.exe`.
 3. Start the app.
 
 To include it in the build, add it to `Resources\Localization` with **Build Action** = `Embedded Resource`.

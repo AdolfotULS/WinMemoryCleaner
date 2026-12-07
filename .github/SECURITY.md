@@ -2,7 +2,7 @@
 
 ## Reporting a vulnerability
 
-Please report security problems privately through [GitHub security advisories](https://github.com/AdolfotULS/WinMemoryCleaner/security/advisories/new) for this fork.
+Please report security problems privately through [GitHub security advisories](https://github.com/AdolfotULS/WinMemoryCleaner-Reloaded/security/advisories/new) for this fork.
 
 Do **not** post sensitive details in public issues.
 
