@@ -1,6 +1,21 @@
 # Changelog
 
-This fork has no separate releases yet. The history below comes from the [original project](https://github.com/IgorMundstein/WinMemoryCleaner); issue links point there.
+Versions up to 3.0.8 come from the [original project](https://github.com/IgorMundstein/WinMemoryCleaner); their issue links point there.
+
+### 3.0.9
+
+**2026-12-06**
+
+First release of the WinMemoryCleaner-Reloaded fork.
+
+- Added Windows 11 support: build detection, EcoQoS efficiency mode when running on low priority, compressed memory, standby and modified list stats
+- Added /Optimize[:areas] and /Silent command line options for headless runs
+- Added theme setting (system, dark, light), standby list threshold and skip auto optimization on full screen apps
+- Fixed system file cache and modified file cache optimizations (wrong FSCTL codes)
+- Fixed tray icon after Explorer restarts, handle leaks, hotkey registration after hibernation and scheduled task elevation
+- Hardened the updater: unique temp folder, version, strong-name and mandatory SHA256 checks
+- Renamed the executable to WinMemoryCleaner-Reloaded.exe; the in-app updater now points to this fork
+- Hardened CI: pinned actions, least-privilege permissions, unit tests split into their own project
 
 ### 3.0.8
 

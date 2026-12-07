@@ -66,6 +66,9 @@ jobs:
   deploy:
     name: Deploy Website
     needs: build
+    # Runs only after GitHub Pages is enabled (Settings > Pages > Source: GitHub Actions)
+    # and the repository variable PAGES_ENABLED is set to true.
+    if: vars.PAGES_ENABLED == 'true'
     timeout-minutes: 10
     environment:
       name: github-pages
