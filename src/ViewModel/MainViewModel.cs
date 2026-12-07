@@ -86,6 +86,10 @@ namespace WinMemoryCleaner
                 Computer.OperatingSystem = _computerService.OperatingSystem;
                 UseHotkey = Settings.UseHotkey;
 
+                // Theme (persisted preference; System follows the Windows app theme)
+                ThemeManager.ThemeChanged += OnThemeChanged;
+                ThemeManager.Apply(Settings.ThemeMode);
+
                 MonitorAsync();
             }
         }
@@ -820,6 +824,7 @@ namespace WinMemoryCleaner
             get
             {
                 var names = new List<string>();
+                var processExclusionList = Settings.ProcessExclusionList; // Snapshot (one copy instead of one per process)
                 var allProcesses = Process.GetProcesses();
 
                 try
@@ -841,10 +846,13 @@ namespace WinMemoryCleaner
                             continue;
                         }
 
-                        if (name.Equals(Constants.App.Name) || Settings.ProcessExclusionList.Contains(name, StringComparer.OrdinalIgnoreCase))
+                        // Same normalization as the stored exclusion list (keeps inner spaces, e.g. "Code - Insiders")
+                        name = Settings.NormalizeProcessName(name);
+
+                        if (string.IsNullOrEmpty(name) || name.Equals(Constants.App.Name, StringComparison.OrdinalIgnoreCase) || processExclusionList.Contains(name))
                             continue;
 
-                        names.Add(name.ToLower(Localizer.Culture).Replace(".exe", string.Empty));
+                        names.Add(name);
                     }
                 }
                 finally
@@ -871,6 +879,120 @@ namespace WinMemoryCleaner
         public ObservableCollection<string> ProcessExclusionList
         {
             get { return new ObservableCollection<string>(Settings.ProcessExclusionList); }
+        }
+
+        /// <summary>
+        /// Gets or sets a value indicating whether [skip automatic optimization while a fullscreen app is running].
+        /// </summary>
+        /// <value>
+        ///   <c>true</c> if [skip automatic optimization while a fullscreen app is running]; otherwise, <c>false</c>.
+        /// </value>
+        public bool SkipAutoOptimizationOnFullScreen
+        {
+            get { return Settings.SkipAutoOptimizationOnFullScreen; }
+            set
+            {
+                try
+                {
+                    IsBusy = true;
+
+                    Settings.SkipAutoOptimizationOnFullScreen = value;
+                    Settings.Save();
+
+                    RaisePropertyChanged();
+                }
+                finally
+                {
+                    IsBusy = false;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Gets or sets the standby list threshold in GB (0 = always).
+        /// </summary>
+        /// <value>
+        /// The standby list threshold in GB.
+        /// </value>
+        public int StandbyListThreshold
+        {
+            get { return Settings.StandbyListThreshold; }
+            set
+            {
+                try
+                {
+                    IsBusy = true;
+
+                    Settings.StandbyListThreshold = Math.Max(0, value);
+                    Settings.Save();
+
+                    RaisePropertyChanged();
+                    RaisePropertyChanged(() => StandbyListThresholdDescription);
+                }
+                finally
+                {
+                    IsBusy = false;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Gets the standby list threshold description.
+        /// </summary>
+        /// <value>
+        /// The standby list threshold description.
+        /// </value>
+        public string StandbyListThresholdDescription
+        {
+            get { return string.Format(Localizer.Culture, Localizer.String.StandbyListThreshold, StandbyListThreshold); }
+        }
+
+        /// <summary>
+        /// Gets or sets the theme preference.
+        /// </summary>
+        /// <value>
+        /// The theme preference.
+        /// </value>
+        public Enums.ThemeMode ThemeMode
+        {
+            get { return Settings.ThemeMode; }
+            set
+            {
+                try
+                {
+                    IsBusy = true;
+
+                    Settings.ThemeMode = value;
+                    Settings.Save();
+
+                    ThemeManager.Apply(value);
+
+                    RaisePropertyChanged();
+                }
+                finally
+                {
+                    IsBusy = false;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Gets the theme preferences (value and localized name).
+        /// </summary>
+        /// <value>
+        /// The theme preferences.
+        /// </value>
+        public Dictionary<Enums.ThemeMode, string> ThemeModes
+        {
+            get
+            {
+                return new Dictionary<Enums.ThemeMode, string>
+                {
+                    { Enums.ThemeMode.System, Localizer.String.ThemeSystem },
+                    { Enums.ThemeMode.Dark, Localizer.String.ThemeDark },
+                    { Enums.ThemeMode.Light, Localizer.String.ThemeLight }
+                };
+            }
         }
 
         /// <summary>
@@ -1529,6 +1651,17 @@ namespace WinMemoryCleaner
                         // ignored
                     }
                 }
+
+                // Stop following the Windows theme
+                try
+                {
+                    ThemeManager.ThemeChanged -= OnThemeChanged;
+                    ThemeManager.Cleanup();
+                }
+                catch
+                {
+                    // ignored
+                }
             }
         }
 
@@ -1606,22 +1739,20 @@ namespace WinMemoryCleaner
             {
                 IsBusy = true;
 
-                if (!Settings.ProcessExclusionList.Contains(process, StringComparer.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(process))
+                // Normalized the same way as on load, so the list does not change after a restart
+                if (Settings.AddToProcessExclusionList(process))
                 {
-                    if (Settings.ProcessExclusionList.Add(process))
+                    Settings.Save();
+
+                    RaisePropertyChanged(() => Processes);
+                    RaisePropertyChanged(() => ProcessExclusionList);
+
+                    if (OnAddProcessToExclusionListCommandCompleted != null && WpfApplication.Current != null)
                     {
-                        Settings.Save();
-
-                        RaisePropertyChanged(() => Processes);
-                        RaisePropertyChanged(() => ProcessExclusionList);
-
-                if (OnAddProcessToExclusionListCommandCompleted != null)
-                {
-                    WpfApplication.Current.Dispatcher.Invoke((Action)delegate
-                            {
-                                OnAddProcessToExclusionListCommandCompleted();
-                            });
-                        }
+                        WpfApplication.Current.Dispatcher.Invoke((Action)delegate
+                        {
+                            OnAddProcessToExclusionListCommandCompleted();
+                        });
                     }
                 }
             }
@@ -1667,29 +1798,29 @@ namespace WinMemoryCleaner
                     App.SetPriority(Settings.RunOnPriority);
 
                     // Auto Optimization
+                    // The Windows service already optimizes automatically (same settings), so the app must not do it twice
+                    // A stopped or disabled service does not optimize, so the app keeps doing it in that case
+                    if (WinService.Status == Enums.ServiceStatus.Running)
+                    {
+                        // The service runs in session 0 and cannot see the user's fullscreen apps, so the app tells it
+                        OptimizationPolicy.PublishUserBusy();
+                        continue;
+                    }
+
                     lock (_lockObject)
                     {
                         if (CanOptimize)
                         {
-                            // Interval
-                            if (Settings.AutoOptimizationInterval > 0 &&
-                                DateTimeOffset.Now.Subtract(_lastAutoOptimizationByInterval).TotalHours >= Settings.AutoOptimizationInterval)
+                            // Interval | Memory usage (same policy as the Windows service)
+                            var reason = OptimizationPolicy.GetDueReason(Computer.Memory, _lastAutoOptimizationByInterval, _lastAutoOptimizationByMemoryUsage);
+
+                            // Only move the timestamp when the optimization really started (it is ignored while another one runs)
+                            if (reason.HasValue && OptimizeAsync(reason.Value))
                             {
-                                OptimizeAsync(Enums.Memory.Optimization.Reason.Schedule);
-
-                                _lastAutoOptimizationByInterval = DateTimeOffset.Now;
-                                continue;
-                            }
-
-                            // Memory usage
-                            if (Settings.AutoOptimizationMemoryUsage > 0 &&
-                                Computer.Memory.Physical.Free.Percentage < Settings.AutoOptimizationMemoryUsage &&
-                                DateTimeOffset.Now.Subtract(_lastAutoOptimizationByMemoryUsage).TotalMinutes >= Constants.App.AutoOptimizationMemoryUsageInterval)
-                            {
-                                OptimizeAsync(Enums.Memory.Optimization.Reason.LowMemory);
-
-                                _lastAutoOptimizationByMemoryUsage = DateTimeOffset.Now;
-                                continue;
+                                if (reason.Value == Enums.Memory.Optimization.Reason.Schedule)
+                                    _lastAutoOptimizationByInterval = DateTimeOffset.Now;
+                                else
+                                    _lastAutoOptimizationByMemoryUsage = DateTimeOffset.Now;
                             }
                         }
                     }
@@ -1809,14 +1940,37 @@ namespace WinMemoryCleaner
         }
 
         /// <summary>
-        /// Optimize
+        /// Called when the applied theme changes (e.g. Windows switched between light and dark).
         /// </summary>
-        /// <param name="reason">Optimization reason</param>
-        private void Optimize(Enums.Memory.Optimization.Reason reason)
+        /// <param name="sender">The sender.</param>
+        /// <param name="e">The <see cref="EventArgs" /> instance containing the event data.</param>
+        private void OnThemeChanged(object sender, EventArgs e)
         {
             try
             {
-                OptimizeCore(reason);
+                NotificationService.RefreshTheme();
+            }
+            catch (Exception ex)
+            {
+                Logger.Error(ex);
+            }
+        }
+
+        /// <summary>
+        /// Optimize
+        /// </summary>
+        /// <param name="reason">Optimization reason</param>
+        /// <param name="areas">Memory areas</param>
+        private void Optimize(Enums.Memory.Optimization.Reason reason, Enums.Memory.Areas areas)
+        {
+            try
+            {
+                OptimizeCore(reason, areas);
+            }
+            catch (Exception e)
+            {
+                // Runs on the thread pool: an unhandled exception here would terminate the app
+                Logger.Error(e);
             }
             finally
             {
@@ -1829,7 +1983,8 @@ namespace WinMemoryCleaner
         /// Optimize (runs on a worker thread)
         /// </summary>
         /// <param name="reason">Optimization reason</param>
-        private void OptimizeCore(Enums.Memory.Optimization.Reason reason)
+        /// <param name="areas">Memory areas</param>
+        private void OptimizeCore(Enums.Memory.Optimization.Reason reason, Enums.Memory.Areas areas)
         {
             lock (_lockObject)
             {
@@ -1847,7 +2002,17 @@ namespace WinMemoryCleaner
                     var tempPhysicalAvailable = Computer.Memory.Physical.Free.Bytes;
                     var tempVirtualAvailable = Computer.Memory.Virtual.Free.Bytes;
 
-                    _computerService.Optimize(reason, Settings.MemoryAreas);
+                    // In low priority mode the app runs in efficiency mode (EcoQoS); leave it while optimizing so the optimization is not throttled
+                    var isLowPriority = Settings.RunOnPriority == Enums.Priority.Low;
+
+                    using (Helper.SuspendEfficiencyMode())
+                    {
+                        if (areas != Enums.Memory.Areas.None)
+                            _computerService.Optimize(reason, areas);
+                    }
+
+                    if (isLowPriority)
+                        Helper.SetEfficiencyMode(true);
 
                     // Update memory info
                     Computer.Memory = _computerService.Memory;
@@ -1873,21 +2038,27 @@ namespace WinMemoryCleaner
 
                     NotificationService.Update(Computer.Memory, IsOptimizationRunning);
 
-                    // Raise the event after IsOptimizationRunning is set to false
-                    // Use BeginInvoke to ensure it runs after all property changes propagate
-                    WpfApplication.Current.Dispatcher.BeginInvoke((Action)(() =>
-                    {
-                        // Force command manager to re-evaluate CanExecute on all commands
-                        CommandManager.InvalidateRequerySuggested();
-                    }), System.Windows.Threading.DispatcherPriority.Normal);
+                    // Application.Current is null once the app is shutting down
+                    var application = WpfApplication.Current;
 
-                    // Raise completion event with lower priority to ensure commands are refreshed first
-                    if (OnOptimizeCommandCompleted != null)
+                    if (application != null)
                     {
-                        WpfApplication.Current.Dispatcher.BeginInvoke((Action)(() =>
-                         {
-                             OnOptimizeCommandCompleted();
-                         }), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                        // Raise the event after IsOptimizationRunning is set to false
+                        // Use BeginInvoke to ensure it runs after all property changes propagate
+                        application.Dispatcher.BeginInvoke((Action)(() =>
+                        {
+                            // Force command manager to re-evaluate CanExecute on all commands
+                            CommandManager.InvalidateRequerySuggested();
+                        }), System.Windows.Threading.DispatcherPriority.Normal);
+
+                        // Raise completion event with lower priority to ensure commands are refreshed first
+                        if (OnOptimizeCommandCompleted != null)
+                        {
+                            application.Dispatcher.BeginInvoke((Action)(() =>
+                             {
+                                 OnOptimizeCommandCompleted();
+                             }), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                        }
                     }
                 }
             }
@@ -1897,27 +2068,35 @@ namespace WinMemoryCleaner
         /// Optimize
         /// </summary>
         /// <param name="reason">Optimization reason</param>
-        private void OptimizeAsync(Enums.Memory.Optimization.Reason reason)
+        /// <returns><c>true</c> if the optimization was started; <c>false</c> if it was ignored (another one is queued or running) or failed to start.</returns>
+        private bool OptimizeAsync(Enums.Memory.Optimization.Reason reason)
         {
             // The button, the hotkey and the monitor (schedule/low memory) can all request an optimization at the same time.
             // IsOptimizationRunning only becomes true once the worker starts, so claim the slot atomically here instead:
             // a request made while another one is queued or running is ignored rather than queued behind it.
             if (Interlocked.CompareExchange(ref _optimizationClaimed, 1, 0) != 0)
-                return;
+                return false;
 
             try
             {
+                // Standby list threshold (automatic optimizations only)
+                var areas = OptimizationPolicy.GetMemoryAreas(reason, Settings.MemoryAreas, Computer.Memory);
+
                 OptimizationProgressStep = Localizer.String.Optimize;
                 OptimizationProgressValue = 0;
-                OptimizationProgressTotal = (byte)(new BitArray(new[] { (int)Settings.MemoryAreas }).OfType<bool>().Count(x => x) + 1);
+                OptimizationProgressTotal = (byte)(new BitArray(new[] { (int)areas }).OfType<bool>().Count(x => x) + 1);
 
-                ThreadPool.QueueUserWorkItem(_ => Optimize(reason));
+                ThreadPool.QueueUserWorkItem(_ => Optimize(reason, areas));
+
+                return true;
             }
             catch (Exception e)
             {
                 Interlocked.Exchange(ref _optimizationClaimed, 0);
 
                 Logger.Error(e);
+
+                return false;
             }
         }
 
@@ -1960,13 +2139,15 @@ namespace WinMemoryCleaner
         {
             try
             {
+                _isReiniziliating = true;
+
+                // Called from a thread pool thread (power mode event): the hotkey belongs to the UI thread's window,
+                // so register it through the UI dispatcher (outside the lock, so the UI thread can never wait on it)
+                if (UseHotkey)
+                    RunOnUiThread(() => RegisterOptimizationHotkey(Settings.OptimizationModifiers, Settings.OptimizationKey));
+
                 lock (_lockObject)
                 {
-                    _isReiniziliating = true;
-
-                    if (UseHotkey)
-                        RegisterOptimizationHotkey(Settings.OptimizationModifiers, Settings.OptimizationKey);
-
                     Computer.Memory = _computerService.Memory;
 
                     NotificationService.Update(Computer.Memory, IsOptimizationRunning);
@@ -1996,13 +2177,13 @@ namespace WinMemoryCleaner
             {
                 IsBusy = true;
 
-                if (Settings.ProcessExclusionList.Remove(process))
+                if (Settings.RemoveFromProcessExclusionList(process))
                     Settings.Save();
 
                 RaisePropertyChanged(() => Processes);
                 RaisePropertyChanged(() => ProcessExclusionList);
 
-                if (OnRemoveProcessFromExclusionListCommandCompleted != null)
+                if (OnRemoveProcessFromExclusionListCommandCompleted != null && WpfApplication.Current != null)
                 {
                     WpfApplication.Current.Dispatcher.Invoke((Action)delegate
                     {
@@ -2026,7 +2207,7 @@ namespace WinMemoryCleaner
                 IsBusy = true;
 
                 Settings.Reset(true);
-                ThemeManager.Theme = Enums.Theme.Dark;
+                ThemeManager.Apply(Settings.ThemeMode);
 
                 FontSize = Settings.FontSize;
                 OptimizationKey = Settings.OptimizationKey;
@@ -2043,6 +2224,26 @@ namespace WinMemoryCleaner
             {
                 IsBusy = false;
             }
+        }
+
+        /// <summary>
+        /// Runs the action on the UI thread (synchronously), or directly when there is no dispatcher (e.g. unit tests).
+        /// </summary>
+        /// <param name="action">The action.</param>
+        private static void RunOnUiThread(Action action)
+        {
+            var application = WpfApplication.Current;
+
+            if (application == null || application.Dispatcher.CheckAccess())
+            {
+                action();
+                return;
+            }
+
+            if (application.Dispatcher.HasShutdownStarted)
+                return;
+
+            application.Dispatcher.Invoke(action);
         }
 
         /// <summary>

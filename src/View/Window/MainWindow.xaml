@@ -228,6 +228,21 @@
                                     VerticalAlignment="Center"
                                     Width="80" />
                         </StackPanel>
+                        <!-- Theme -->
+                        <StackPanel Orientation="Horizontal"
+                                    Margin="0, 0, 0, 5"
+                                    VerticalAlignment="Center">
+                            <TextBlock Margin="0, 0, 5, 0"
+                                       Text="{Binding Path=(local:Localizer.String).Theme}"
+                                       VerticalAlignment="Center" />
+                            <ComboBox DisplayMemberPath="Value"
+                                      ItemsSource="{Binding ThemeModes}"
+                                      MouseRightButtonUp="OnComboBoxMouseRightButtonUp"
+                                      SelectedValue="{Binding ThemeMode}"
+                                      SelectedValuePath="Key"
+                                      VerticalAlignment="Center"
+                                      VerticalContentAlignment="Center" />
+                        </StackPanel>
                         <ItemsControl ItemsSource="{Binding SettingItems}"
                                       VerticalAlignment="Center">
                             <ItemsControl.ItemTemplate>
@@ -599,6 +614,23 @@
                                         Value="{Binding AutoOptimizationMemoryUsage}"
                                         VerticalAlignment="Center" />
                             </StackPanel>
+                            <StackPanel Grid.Row="2"
+                                        IsEnabled="{Binding Computer.OperatingSystem.HasStandbyList}"
+                                        Margin="0, 9, 0, 0">
+                                <TextBlock Text="{Binding StandbyListThresholdDescription}" />
+                                <Slider IsSnapToTickEnabled="True"
+                                        Margin="0, 10, 0, 0"
+                                        Maximum="64"
+                                        Minimum="0"
+                                        Name="StandbyListThresholdSlider"
+                                        TickFrequency="1"
+                                        Value="{Binding StandbyListThreshold}"
+                                        VerticalAlignment="Center" />
+                            </StackPanel>
+                            <CheckBox Content="{Binding Path=(local:Localizer.String).SkipAutoOptimizationOnFullScreen}"
+                                      IsChecked="{Binding SkipAutoOptimizationOnFullScreen}"
+                                      Margin="0, 9, 0, 0"
+                                      VerticalAlignment="Center" />
                         </StackPanel>
                     </GroupBox>
                 </Grid>

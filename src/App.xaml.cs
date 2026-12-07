@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Security;
 using System.Security.Principal;
 using System.ServiceProcess;
 using System.Threading;
@@ -32,6 +33,9 @@ namespace WinMemoryCleaner
         private const int ShutdownWatchdogKillTimeout = 5000; // ms before terminating the process if Environment.Exit hangs
         private static int _shutdownWatchdogArmed;
         private static int _processExitHandled;
+        private static EventWaitHandle _showEvent;
+        private static RegisteredWaitHandle _showEventRegistration;
+        private const string ShowEventName = @"Local\WinMemoryCleaner.Show"; // Signaled by a second instance to show the main window
 
         #endregion
 
@@ -129,6 +133,15 @@ namespace WinMemoryCleaner
                     // ignored
                 }
 
+                try
+                {
+                    ThemeManager.Cleanup();
+                }
+                catch
+                {
+                    // ignored
+                }
+
                 if (_mutex != null)
                 {
                     try
@@ -156,6 +169,30 @@ namespace WinMemoryCleaner
                 {
                     if (_notifyIcon != null)
                         _notifyIcon.Dispose();
+                }
+                catch
+                {
+                    // ignored
+                }
+
+                try
+                {
+                    if (_showEventRegistration != null)
+                        _showEventRegistration.Unregister(null);
+
+                    _showEventRegistration = null;
+                }
+                catch
+                {
+                    // ignored
+                }
+
+                try
+                {
+                    if (_showEvent != null)
+                        _showEvent.Dispose();
+
+                    _showEvent = null;
                 }
                 catch
                 {
@@ -191,6 +228,178 @@ namespace WinMemoryCleaner
 
             // App priority
             SetPriority(Settings.RunOnPriority);
+        }
+
+        /// <summary>
+        /// Lets the "TaskbarCreated" message through the UIPI filter. The app runs elevated, so without it
+        /// the broadcast sent by a restarted explorer is blocked and the notification area icon is not re-created.
+        /// </summary>
+        private static void AllowTaskbarCreatedMessage()
+        {
+            try
+            {
+                // ChangeWindowMessageFilter requires Windows Vista+
+                if (Environment.OSVersion.Version.Major < 6)
+                    return;
+
+                var message = NativeMethods.RegisterWindowMessage(Constants.Windows.Shell.TaskbarCreatedMessage);
+
+                if (message != 0)
+                    NativeMethods.ChangeWindowMessageFilter(message, Constants.Windows.Shell.MessageFilterAdd);
+            }
+            catch (Exception e)
+            {
+                Logger.Debug("Failed to allow the TaskbarCreated message: " + e.GetMessage());
+            }
+        }
+
+        /// <summary>
+        /// Runs a single headless optimization (/Optimize, /Silent or memory area arguments).
+        /// </summary>
+        /// <param name="memoryAreas">The memory areas. When none, the configured memory areas are used.</param>
+        /// <param name="consoleOutput">if set to <c>true</c> the results are written to the calling console (/Optimize without /Silent). Otherwise only the regular log (Event Log) is used.</param>
+        /// <param name="hasInvalidMemoryArea">if set to <c>true</c> an invalid memory area was passed.</param>
+        /// <returns>The process exit code: 0 on success; otherwise, 1.</returns>
+        private static int OptimizeHeadless(Enums.Memory.Areas memoryAreas, bool consoleOutput, bool hasInvalidMemoryArea)
+        {
+            const int success = 0;
+            const int failure = 1;
+
+            if (consoleOutput)
+                Logger.EnableConsoleOutput();
+
+            if (hasInvalidMemoryArea)
+            {
+                Logger.Error(string.Format(CultureInfo.InvariantCulture, "Invalid memory area. Valid values: {0}", string.Join(", ", Enum.GetNames(typeof(Enums.Memory.Areas)).Where(name => !string.Equals(name, "None", StringComparison.Ordinal)).ToArray())));
+                return failure;
+            }
+
+            if (memoryAreas == Enums.Memory.Areas.None)
+                memoryAreas = Settings.MemoryAreas;
+
+            if (memoryAreas == Enums.Memory.Areas.None)
+            {
+                Logger.Error("No memory areas to optimize.");
+                return failure;
+            }
+
+            // Run at full speed even if the app is configured with low priority
+            Helper.SetEfficiencyMode(false);
+
+            // The optimization logs failed memory areas instead of throwing, so errors are detected through the trace
+            using (var listener = new ErrorTraceListener())
+            {
+                Trace.Listeners.Add(listener);
+
+                try
+                {
+                    DependencyInjection.Container.Resolve<IComputerService>().Optimize(Enums.Memory.Optimization.Reason.Manual, memoryAreas);
+                }
+                catch (Exception e)
+                {
+                    Logger.Error(e);
+                    return failure;
+                }
+                finally
+                {
+                    Trace.Listeners.Remove(listener);
+                }
+
+                return listener.HasErrors ? failure : success;
+            }
+        }
+
+        /// <summary>
+        /// Registers the event a second instance signals to show the main window (e.g. when it is hidden in the notification area).
+        /// </summary>
+        private void RegisterShowEvent()
+        {
+            try
+            {
+                _showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
+                _showEventRegistration = ThreadPool.RegisterWaitForSingleObject(_showEvent, (state, timedOut) =>
+                {
+                    try
+                    {
+                        Dispatcher.BeginInvoke((Action)ShowMainWindow);
+                    }
+                    catch
+                    {
+                        // ignored
+                    }
+                }, null, Timeout.Infinite, false);
+            }
+            catch (Exception e)
+            {
+                Logger.Debug("Failed to register the show event: " + e.GetMessage());
+            }
+        }
+
+        /// <summary>
+        /// Shows, restores and activates the main window.
+        /// </summary>
+        private void ShowMainWindow()
+        {
+            lock (_showHidelock)
+            {
+                if (MainWindow == null)
+                    return;
+
+                MainWindow.Show();
+
+                if (MainWindow.WindowState == WindowState.Minimized)
+                    MainWindow.WindowState = WindowState.Normal;
+
+                MainWindow.ShowInTaskbar = true;
+                MainWindow.Activate();
+                MainWindow.Focus();
+
+                MainWindow.Topmost = true;
+                MainWindow.Topmost = Settings.AlwaysOnTop;
+            }
+        }
+
+        /// <summary>
+        /// Asks the running instance to show its main window.
+        /// </summary>
+        /// <returns><c>true</c> if the running instance was signaled; otherwise, <c>false</c>.</returns>
+        private static bool SignalRunningInstance()
+        {
+            try
+            {
+                using (var showEvent = EventWaitHandle.OpenExisting(ShowEventName))
+                {
+                    // This process owns the foreground (just launched), so it can hand it to the running instance
+                    NativeMethods.AllowSetForegroundWindow(Constants.Windows.ShowWindow.AllowSetForegroundWindowAny);
+
+                    return showEvent.Set();
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Parses memory area names. Numeric values (e.g. /255), which Enum.TryParse also accepts, are rejected.
+        /// </summary>
+        /// <param name="value">The value.</param>
+        /// <param name="areas">The memory areas.</param>
+        /// <returns><c>true</c> if the value contains only valid memory area names; otherwise, <c>false</c>.</returns>
+        private static bool TryParseMemoryAreas(string value, out Enums.Memory.Areas areas)
+        {
+            areas = Enums.Memory.Areas.None;
+
+            if (string.IsNullOrEmpty(value))
+                return false;
+
+            value = value.Trim();
+
+            if (value.Length == 0 || value.Any(c => char.IsDigit(c) || c == '-' || c == '+'))
+                return false;
+
+            return Enum.TryParse(value, true, out areas) && areas != Enums.Memory.Areas.None && areas.IsValid();
         }
 
         /// <summary>
@@ -415,23 +624,44 @@ namespace WinMemoryCleaner
 
                 var commandLineArguments = startupEvent != null ? startupEvent.Args.Select(arg => arg.Replace("-", "/").Trim()).ToArray() : null;
                 var memoryAreas = Enums.Memory.Areas.None;
+                var hasInvalidMemoryArea = false;
+                var isOptimize = false;
+                var isSilent = false;
 
                 if (commandLineArguments != null)
                 {
-                    // Update to the latest version
-                    Updater.Update(commandLineArguments);
-
                     // Process command‑line arguments
                     foreach (var argument in commandLineArguments.Select(arg => arg.Replace("/", string.Empty)))
                     {
                         // Memory areas to optimize
                         Enums.Memory.Areas area;
 
-                        if (Enum.TryParse(argument, true, out area))
+                        if (TryParseMemoryAreas(argument, out area))
                             memoryAreas |= area;
 
+                        // Optimize (/Optimize or /Optimize:StandbyList,WorkingSet)
+                        if (argument.Equals(Constants.App.CommandLineArgument.Optimize, StringComparison.OrdinalIgnoreCase))
+                            isOptimize = true;
+
+                        if (argument.StartsWith(Constants.App.CommandLineArgument.Optimize + Constants.App.CommandLineArgument.OptimizeValueSeparator, StringComparison.OrdinalIgnoreCase))
+                        {
+                            isOptimize = true;
+
+                            foreach (var name in argument.Substring(Constants.App.CommandLineArgument.Optimize.Length + 1).Split(Constants.App.CommandLineArgument.OptimizeAreasSeparator))
+                            {
+                                if (TryParseMemoryAreas(name, out area))
+                                    memoryAreas |= area;
+                                else
+                                    hasInvalidMemoryArea = true;
+                            }
+                        }
+
+                        // Silent (no UI, notification or console output)
+                        if (argument.Equals(Constants.App.CommandLineArgument.Silent, StringComparison.OrdinalIgnoreCase))
+                            isSilent = true;
+
                         // Startup Type
-                        if (memoryAreas != Enums.Memory.Areas.None)
+                        if (memoryAreas != Enums.Memory.Areas.None || isOptimize || isSilent)
                             startupType = Enums.StartupType.Silent;
 
                         if (argument.Equals(Constants.App.CommandLineArgument.Install, StringComparison.OrdinalIgnoreCase))
@@ -452,6 +682,10 @@ namespace WinMemoryCleaner
                     }
                 }
 
+                // Update to the latest version (UI mode only: never in service, install, uninstall, reset or headless runs)
+                if (startupType == Enums.StartupType.App && !_isRunning)
+                    Updater.Update(commandLineArguments);
+
                 switch (startupType)
                 {
                     case Enums.StartupType.App:
@@ -459,6 +693,10 @@ namespace WinMemoryCleaner
                         {
                             try
                             {
+                                // Ask the running instance to show its window, even if it is hidden in the notification area
+                                if (SignalRunningInstance())
+                                    return;
+
                                 var appHandle = NativeMethods.FindWindow(null, Constants.App.Title);
 
                                 if (appHandle != IntPtr.Zero && NativeMethods.IsWindowVisible(appHandle))
@@ -485,9 +723,11 @@ namespace WinMemoryCleaner
                         Helper.StartMenuShortcut(Settings.CreateStartMenuShortcut);
 
                         // Theme
-                        ThemeManager.Theme = Enums.Theme.Dark;
+                        ThemeManager.Apply(Settings.ThemeMode);
 
-                        // Notification Areas
+                        // Notification Areas (re-created by NotifyIcon on "TaskbarCreated" once UIPI lets it through)
+                        AllowTaskbarCreatedMessage();
+
                         _notifyIcon = new NotifyIcon();
                         _notifyIcon.MouseUp += OnNotifyIconClick;
 
@@ -504,6 +744,9 @@ namespace WinMemoryCleaner
                             mainWindow.Topmost = true;
                             mainWindow.Topmost = Settings.AlwaysOnTop;
                         }
+
+                        // Single instance: a second launch signals this instance to show the main window
+                        RegisterShowEvent();
 
                         // Subscribe to power events
                         SystemEvents.PowerModeChanged += OnPowerModeChanged;
@@ -585,9 +828,8 @@ namespace WinMemoryCleaner
                         break;
 
                     case Enums.StartupType.Silent:
-                        DependencyInjection.Container.Resolve<IComputerService>().Optimize(Enums.Memory.Optimization.Reason.Manual, memoryAreas);
-
-                        Shutdown();
+                        // Headless: no main window, notification area icon or notification. Exit code 0 (success) or 1 (failure)
+                        Environment.Exit(OptimizeHeadless(memoryAreas, isOptimize && !isSilent, hasInvalidMemoryArea));
                         break;
 
                     case Enums.StartupType.Uninstallation:
@@ -659,6 +901,16 @@ namespace WinMemoryCleaner
                 {
                     var isTaskCreated = false;
 
+                    // Current user: SID for the principal, DOMAIN\user for the logon trigger and the fallback
+                    string userId;
+                    string userName;
+
+                    using (var identity = WindowsIdentity.GetCurrent())
+                    {
+                        userId = identity.User.Value;
+                        userName = identity.Name;
+                    }
+
                     try
                     {
                         var taskXml = string.Format
@@ -675,6 +927,7 @@ namespace WinMemoryCleaner
 	                                <Triggers>
 		                                <LogonTrigger>
 			                                <Enabled>true</Enabled>
+			                                <UserId>{5}</UserId>
 		                                </LogonTrigger>
 	                                </Triggers>
 	                                <Principals>
@@ -710,16 +963,19 @@ namespace WinMemoryCleaner
 		                                </Exec>
 	                                </Actions>
                                 </Task>",
-                                Constants.App.Title,
-                                Path,
-                                WindowsIdentity.GetCurrent().User.Value,
-                                string.Format(CultureInfo.InvariantCulture, "WMC {0} ({1})", string.Format(Localizer.Culture, Constants.App.VersionFormat, Version.Major, Version.Minor, Version.Build), Environment.UserName),
-                                DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture)
+                                // Every value is XML-escaped (paths and user names may contain &, <, ' ...)
+                                SecurityElement.Escape(Constants.App.Title),
+                                SecurityElement.Escape(Path),
+                                SecurityElement.Escape(userId),
+                                SecurityElement.Escape(string.Format(CultureInfo.InvariantCulture, "WMC {0} ({1})", string.Format(Localizer.Culture, Constants.App.VersionFormat, Version.Major, Version.Minor, Version.Build), Environment.UserName)),
+                                SecurityElement.Escape(DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture)),
+                                SecurityElement.Escape(userName)
                             );
 
                                 var tempXmlFile = System.IO.Path.GetTempFileName();
 
-                        File.WriteAllText(tempXmlFile, taskXml);
+                        // The XML declares UTF-16, so it must be written as UTF-16 (Encoding.Unicode), not UTF-8
+                        File.WriteAllText(tempXmlFile, taskXml, System.Text.Encoding.Unicode);
 
                         var createStartInfo = new ProcessStartInfo("schtasks")
                         {
@@ -754,7 +1010,7 @@ namespace WinMemoryCleaner
 
                         var createStartInfo = new ProcessStartInfo("schtasks")
                         {
-                            Arguments = string.Format(CultureInfo.InvariantCulture, @"/CREATE /F /SC ONLOGON /TN ""{0}"" /TR ""{1}"" /RU ""{2}""", Constants.App.Title, Path, Environment.UserName),
+                            Arguments = string.Format(CultureInfo.InvariantCulture, @"/CREATE /F /SC ONLOGON /RL HIGHEST /IT /TN ""{0}"" /TR ""\""{1}\"""" /RU ""{2}""", Constants.App.Title, Path, userName),
                             CreateNoWindow = true,
                             UseShellExecute = false,
                             WindowStyle = ProcessWindowStyle.Hidden,
@@ -887,6 +1143,9 @@ namespace WinMemoryCleaner
             {
                 // ignored
             }
+
+            // Efficiency mode (Windows 11 EcoQoS) while idling on low priority. No-op on older Windows versions
+            Helper.SetEfficiencyMode(priority == Enums.Priority.Low);
         }
 
         /// <summary>
@@ -1025,6 +1284,40 @@ namespace WinMemoryCleaner
             catch
             {
                 Environment.Exit(Constants.Windows.SystemErrorCode.ErrorSuccess);
+            }
+        }
+
+        #endregion
+
+        #region Classes
+
+        /// <summary>
+        /// Trace listener that only records whether an error was logged (used for the headless optimization exit code)
+        /// </summary>
+        private sealed class ErrorTraceListener : TraceListener
+        {
+            public bool HasErrors { get; private set; }
+
+            public override void TraceEvent(TraceEventCache eventCache, string source, TraceEventType eventType, int id, string message)
+            {
+                if (eventType == TraceEventType.Error || eventType == TraceEventType.Critical)
+                    HasErrors = true;
+            }
+
+            public override void TraceEvent(TraceEventCache eventCache, string source, TraceEventType eventType, int id, string format, params object[] args)
+            {
+                if (eventType == TraceEventType.Error || eventType == TraceEventType.Critical)
+                    HasErrors = true;
+            }
+
+            public override void Write(string message)
+            {
+                // ignored
+            }
+
+            public override void WriteLine(string message)
+            {
+                // ignored
             }
         }
 

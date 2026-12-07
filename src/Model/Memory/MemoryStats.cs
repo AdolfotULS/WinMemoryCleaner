@@ -17,8 +17,9 @@
             Total = new MemorySize(total);
             Used = new MemorySize(total >= free ? total - free : free - total);
 
+            // Computed from raw bytes: Used.Value and Total.Value can be scaled to different units (e.g. MB vs GB)
             if (used == null)
-                used = Used.Value > 0 && Total.Value > 0 ? (int)(Used.Value * 100 / Total.Value) : 0;
+                used = Used.Bytes > 0 && Total.Bytes > 0 ? (int)(Used.Bytes * 100.0 / Total.Bytes) : 0;
 
             Free.Percentage = (int)(100 - used);
             Used.Percentage = (int)used;

@@ -19,11 +19,13 @@ jobs:
   submit-msrc:
     name: Submit to Microsoft Security Response Center (MSRC)
     runs-on: ubuntu-latest
+    # Upstream-only (upstream secrets, packages and submissions); skipped on forks.
+    if: github.repository == 'IgorMundstein/WinMemoryCleaner'
     timeout-minutes: 15
 
     steps:
       - name: Harden runner
-        uses: step-security/harden-runner@v2
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -44,7 +46,7 @@ jobs:
 
       - name: Get latest release tag
         id: release_tag
-        uses: actions/github-script@v7
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
         with:
           script: |
             const { data: release } = await github.rest.repos.getLatestRelease({

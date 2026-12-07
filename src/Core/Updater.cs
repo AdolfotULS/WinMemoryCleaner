@@ -3,8 +3,10 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Reflection;
+using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 
 namespace WinMemoryCleaner
@@ -19,87 +21,224 @@ namespace WinMemoryCleaner
 
         internal static ProcessStartInfo Process;
 
+        /// <summary>
+        /// Update state carried between the asynchronous download stages (version, checksum, file)
+        /// </summary>
+        private sealed class UpdateInfo
+        {
+            public string[] Args { get; set; }
+            public Version NewestVersion { get; set; }
+            public string Sha256 { get; set; }
+            public string TargetPath { get; set; }
+            public string TempDirectory { get; set; }
+            public string TempFile { get; set; }
+        }
+
+        private static void DeleteTempDirectory(UpdateInfo updateInfo)
+        {
+            try
+            {
+                if (updateInfo != null && !string.IsNullOrEmpty(updateInfo.TempDirectory) && Directory.Exists(updateInfo.TempDirectory))
+                    Directory.Delete(updateInfo.TempDirectory, true);
+            }
+            catch
+            {
+                // ignored
+            }
+        }
+
+        private static void EnableTls()
+        {
+            try
+            {
+                ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072 | (SecurityProtocolType)12288; // TLS 1.2 | TLS 1.3
+            }
+            catch (Exception ex)
+            {
+                // .NET 4.5-4.7 does not know TLS 1.3
+                if (!(ex is NotSupportedException) && !(ex is ArgumentException))
+                    throw;
+
+                ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072; // TLS 1.2
+            }
+        }
+
+        private static bool IsNotFound(Exception exception)
+        {
+            for (var ex = exception; ex != null; ex = ex.InnerException)
+            {
+                var webException = ex as WebException;
+
+                if (webException == null)
+                    continue;
+
+                var response = webException.Response as HttpWebResponse;
+
+                if (response != null && response.StatusCode == HttpStatusCode.NotFound)
+                    return true;
+            }
+
+            return false;
+        }
+
+        private static void OnChecksumDownloadCompleted(DownloadStringCompletedEventArgs e, UpdateInfo updateInfo)
+        {
+            if (e.Cancelled)
+            {
+                DeleteTempDirectory(updateInfo);
+                return;
+            }
+
+            if (e.Error != null)
+            {
+                // A public key token alone does not prove the file was signed, so the checksum is mandatory
+                if (IsNotFound(e.Error))
+                    Logger.Warning("SHA256 checksum file not found. Update skipped.");
+                else
+                    Logger.Error(new Exception("Checksum download failed.", e.Error));
+
+                DeleteTempDirectory(updateInfo);
+                Reset();
+                return;
+            }
+            else
+            {
+                // Accepts "<hash>", "<hash>  <file>" and "<hash> *<file>" (sha256sum format)
+                var checksum = (e.Result ?? string.Empty).Split(new[] { ' ', '\t', '\r', '\n', '*' }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
+
+                if (checksum == null || !Regex.IsMatch(checksum, "^[0-9a-fA-F]{64}$"))
+                    throw new Exception("Invalid SHA256 checksum file.");
+
+                updateInfo.Sha256 = checksum;
+            }
+
+            _client.DownloadFileAsync(Constants.App.Repository.LatestExeUri, updateInfo.TempFile, updateInfo);
+        }
+
         private static void OnFileDownloadCompleted(object sender, AsyncCompletedEventArgs e)
         {
+            var updateInfo = e.UserState as UpdateInfo;
+
             try
             {
                 if (e.Error != null)
                     throw new Exception("File download failed.", e.Error);
 
-                if (e.Cancelled)
-                    return;
-
-                var updateInfo = (Tuple<string, string, string, Version, string[]>)e.UserState;
-                var temp = updateInfo.Item1;
-                var path = updateInfo.Item2;
-                var exe = updateInfo.Item3;
-                var newestVersion = updateInfo.Item4;
-                var args = updateInfo.Item5;
-
-                if (File.Exists(temp) && AssemblyName.GetAssemblyName(temp).Version.Equals(newestVersion))
+                if (e.Cancelled || updateInfo == null)
                 {
-                    Process = new ProcessStartInfo
-                    {
-                        Arguments = string.Format(CultureInfo.InvariantCulture, @"/c taskkill /f /im ""{0}"" & move /y ""{1}"" ""{2}"" & start """" ""{2}"" /{3} {4}", exe, temp, path, newestVersion, string.Join(" ", args)),
-                        CreateNoWindow = true,
-                        FileName = "cmd",
-                        RedirectStandardError = false,
-                        RedirectStandardInput = false,
-                        RedirectStandardOutput = false,
-                        UseShellExecute = false,
-                        WindowStyle = ProcessWindowStyle.Hidden
-                    };
-
-                    App.Shutdown();
+                    DeleteTempDirectory(updateInfo);
+                    return;
                 }
-            }
-            catch (Exception ex)
-            {
-                Logger.Error(ex);
 
-                Reset();
-            }
-        }
+                string reason;
 
-        private static void OnVersionCheckCompleted(object sender, DownloadStringCompletedEventArgs e)
-        {
-            try
-            {
-                if (e.Error != null)
-                    throw new Exception("Version check failed.", e.Error);
-
-                if (e.Cancelled)
-                    return;
-
-                var assemblyInfo = e.Result;
-                var assemblyVersionMatch = Regex.Match(assemblyInfo, @"AssemblyVersion\(""(.*)""\)\]");
-
-                if (!assemblyVersionMatch.Success)
-                    return;
-
-                var newestVersion = Version.Parse(assemblyVersionMatch.Groups[1].Value);
-
-                if (App.Version >= newestVersion)
+                if (!Verify(updateInfo, out reason))
                 {
+                    Logger.Error("Update rejected: " + reason);
+
+                    DeleteTempDirectory(updateInfo);
                     Reset();
                     return;
                 }
 
-                var exe = Path.GetFileName(App.Path);
-                var temp = Path.Combine(Path.GetTempPath(), exe);
+                int processId;
 
-                Helper.DeleteFile(temp);
+                using (var currentProcess = System.Diagnostics.Process.GetCurrentProcess())
+                    processId = currentProcess.Id;
 
-                var updateInfo = Tuple.Create(temp, App.Path, exe, newestVersion, (string[])e.UserState);
+                var args = string.Join(" ", (updateInfo.Args ?? new string[0]).Select(arg => "\"" + arg.Replace("\"", string.Empty) + "\"").ToArray());
 
-                _client.DownloadFileAsync(Constants.App.Repository.LatestExeUri, temp, updateInfo);
+                Process = new ProcessStartInfo
+                {
+                    // Kill only this instance, wait for it to release the file, retry the move a few times, then start the new version
+                    Arguments = string.Format
+                    (
+                        CultureInfo.InvariantCulture,
+                        @"/c taskkill /f /pid {0} >nul 2>&1 & ping -n 3 127.0.0.1 >nul & (move /y ""{1}"" ""{2}"" >nul 2>&1 || (ping -n 3 127.0.0.1 >nul & move /y ""{1}"" ""{2}"" >nul 2>&1) || (ping -n 6 127.0.0.1 >nul & move /y ""{1}"" ""{2}"" >nul 2>&1)) & rmdir /s /q ""{3}"" & start """" ""{2}"" ""/{4}"" {5}",
+                        processId,
+                        updateInfo.TempFile,
+                        updateInfo.TargetPath,
+                        updateInfo.TempDirectory,
+                        updateInfo.NewestVersion,
+                        args
+                    ),
+                    CreateNoWindow = true,
+                    FileName = "cmd",
+                    RedirectStandardError = false,
+                    RedirectStandardInput = false,
+                    RedirectStandardOutput = false,
+                    UseShellExecute = false,
+                    WindowStyle = ProcessWindowStyle.Hidden
+                };
+
+                App.Shutdown();
             }
             catch (Exception ex)
             {
                 Logger.Error(ex);
 
+                DeleteTempDirectory(updateInfo);
                 Reset();
             }
+        }
+
+        private static void OnStringDownloadCompleted(object sender, DownloadStringCompletedEventArgs e)
+        {
+            var updateInfo = e.UserState as UpdateInfo;
+
+            try
+            {
+                if (updateInfo == null)
+                    return;
+
+                // The version is only known after the first stage, so its absence identifies the version check
+                if (updateInfo.NewestVersion == null)
+                    OnVersionCheckCompleted(e, updateInfo);
+                else
+                    OnChecksumDownloadCompleted(e, updateInfo);
+            }
+            catch (Exception ex)
+            {
+                Logger.Error(ex);
+
+                DeleteTempDirectory(updateInfo);
+                Reset();
+            }
+        }
+
+        private static void OnVersionCheckCompleted(DownloadStringCompletedEventArgs e, UpdateInfo updateInfo)
+        {
+            if (e.Error != null)
+                throw new Exception("Version check failed.", e.Error);
+
+            if (e.Cancelled)
+                return;
+
+            var assemblyInfo = e.Result;
+            var assemblyVersionMatch = Regex.Match(assemblyInfo, @"AssemblyVersion\(""(.*)""\)\]");
+
+            if (!assemblyVersionMatch.Success)
+                return;
+
+            var newestVersion = Version.Parse(assemblyVersionMatch.Groups[1].Value);
+
+            if (App.Version >= newestVersion)
+            {
+                Reset();
+                return;
+            }
+
+            // Unique folder per download, so a stale or planted file is never reused
+            var tempDirectory = Path.Combine(Path.GetTempPath(), Constants.App.Name + "." + Path.GetRandomFileName());
+
+            Directory.CreateDirectory(tempDirectory);
+
+            updateInfo.NewestVersion = newestVersion;
+            updateInfo.TargetPath = App.Path;
+            updateInfo.TempDirectory = tempDirectory;
+            updateInfo.TempFile = Path.Combine(tempDirectory, Path.GetFileName(App.Path));
+
+            _client.DownloadStringAsync(Constants.App.Repository.LatestSha256Uri, updateInfo);
         }
 
         private static void Reset()
@@ -114,15 +253,68 @@ namespace WinMemoryCleaner
                 _client = null;
             }
 
+            Process = null;
+        }
+
+        /// <summary>
+        /// Verifies the downloaded file: version, strong-name public key token and, when published, SHA256 checksum.
+        /// </summary>
+        private static bool Verify(UpdateInfo updateInfo, out string reason)
+        {
             try
             {
-                if (Process != null)
-                    Process = null;
+                if (!File.Exists(updateInfo.TempFile))
+                {
+                    reason = "downloaded file not found.";
+                    return false;
+                }
+
+                var downloadedAssembly = AssemblyName.GetAssemblyName(updateInfo.TempFile);
+
+                if (!updateInfo.NewestVersion.Equals(downloadedAssembly.Version))
+                {
+                    reason = string.Format(CultureInfo.InvariantCulture, "version mismatch (expected {0}, got {1}).", updateInfo.NewestVersion, downloadedAssembly.Version);
+                    return false;
+                }
+
+                // The project is signed with the strong-name key, so a forged executable has a different public key token
+                var expectedToken = Assembly.GetExecutingAssembly().GetName().GetPublicKeyToken();
+                var downloadedToken = downloadedAssembly.GetPublicKeyToken();
+
+                if (expectedToken == null || expectedToken.Length == 0 || downloadedToken == null || !expectedToken.SequenceEqual(downloadedToken))
+                {
+                    reason = "strong-name public key token mismatch.";
+                    return false;
+                }
+
+                if (string.IsNullOrEmpty(updateInfo.Sha256))
+                {
+                    reason = "SHA256 checksum missing.";
+                    return false;
+                }
+
+                {
+                    string sha256;
+
+                    using (var algorithm = SHA256.Create())
+                    using (var stream = File.OpenRead(updateInfo.TempFile))
+                        sha256 = BitConverter.ToString(algorithm.ComputeHash(stream)).Replace("-", string.Empty);
+
+                    if (!sha256.Equals(updateInfo.Sha256, StringComparison.OrdinalIgnoreCase))
+                    {
+                        reason = "SHA256 checksum mismatch.";
+                        return false;
+                    }
+                }
             }
-            catch
+            catch (Exception ex)
             {
-                // ignored
+                reason = ex.GetMessage();
+                return false;
             }
+
+            reason = null;
+            return true;
         }
 
         /// <summary>
@@ -132,7 +324,12 @@ namespace WinMemoryCleaner
         {
             try
             {
-                if (Settings.AutoUpdate && DateTimeOffset.Now.Subtract(_lastCheck).TotalHours < Constants.App.AutoUpdateInterval)
+                // Auto update disabled (or not supported): never check nor install
+                if (!Settings.AutoUpdate || !Helper.IsAutoUpdateSupported)
+                    return;
+
+                // Check at most once per interval
+                if (DateTimeOffset.Now.Subtract(_lastCheck).TotalHours < Constants.App.AutoUpdateInterval)
                     return;
 
                 _lastCheck = DateTimeOffset.Now;
@@ -141,13 +338,13 @@ namespace WinMemoryCleaner
 
                 _client = new WebClient();
                 _client.DownloadFileCompleted += new AsyncCompletedEventHandler(OnFileDownloadCompleted);
-                _client.DownloadStringCompleted += new DownloadStringCompletedEventHandler(OnVersionCheckCompleted);
+                _client.DownloadStringCompleted += new DownloadStringCompletedEventHandler(OnStringDownloadCompleted);
 
                 ServicePointManager.DefaultConnectionLimit = 10;
                 ServicePointManager.Expect100Continue = true;
-                ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072 | (SecurityProtocolType)12288; // TLS 1.2 | TLS 1.3
+                EnableTls();
 
-                _client.DownloadStringAsync(Constants.App.Repository.AssemblyInfoUri, args);
+                _client.DownloadStringAsync(Constants.App.Repository.AssemblyInfoUri, new UpdateInfo { Args = args ?? new string[0] });
             }
             catch (Exception ex)
             {

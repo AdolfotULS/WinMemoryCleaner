@@ -124,6 +124,7 @@
     <Compile Include="Core\Logger.cs" />
     <Compile Include="Core\Migrator.cs" />
     <Compile Include="Core\ObservableObject.cs" />
+    <Compile Include="Core\OptimizationPolicy.cs" />
     <Compile Include="Core\Settings.cs" />
     <Compile Include="Core\Structs.cs" />
     <Compile Include="Core\ThemeManager.cs" />
@@ -154,15 +155,6 @@
     <Compile Include="Service\ComputerService.cs" />
     <Compile Include="Service\HotkeyService.cs" />
     <Compile Include="Service\NotificationService.cs" />
-    <Compile Include="Test\CommandTests.cs" />
-    <Compile Include="Test\ConverterTests.cs" />
-    <Compile Include="Test\CoreTests.cs" />
-    <Compile Include="Test\IntegrationTests.cs" />
-    <Compile Include="Test\Mocker.cs" />
-    <Compile Include="Test\ModelTests.cs" />
-    <Compile Include="Test\ServiceTests.cs" />
-    <Compile Include="Test\TestCleanup.cs" />
-    <Compile Include="Test\ViewModelTests.cs" />
     <Compile Include="View\Base\View.cs" />
     <Compile Include="View\Control\TrayIconContextMenuControl.cs">
       <SubType>Component</SubType>
@@ -240,9 +232,6 @@
     <Reference Include="System.Xaml" />
     <Reference Include="System.Xml" />
     <Reference Include="WindowsBase" />
-    <Reference Include="nunit.framework, Version=2.6.4.14350, Culture=neutral, PublicKeyToken=96d09a1eb7f44a77, processorArchitecture=MSIL">
-      <HintPath>packages\NUnit.2.6.4\lib\nunit.framework.dll</HintPath>
-    </Reference>
   </ItemGroup>
   <ItemGroup>
     <BootstrapperPackage Include="Microsoft.Net.Framework.3.5.SP1">

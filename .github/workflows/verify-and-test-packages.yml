@@ -5,9 +5,14 @@ on:
   schedule:
     - cron: '0 0 * * *'
 
+permissions:
+  contents: read
+
 jobs:
   setup:
     runs-on: ubuntu-latest
+    # Upstream-only (upstream secrets, packages and submissions); skipped on forks.
+    if: github.repository == 'IgorMundstein/WinMemoryCleaner'
     permissions:
       contents: read
     outputs:
@@ -17,7 +22,7 @@ jobs:
       is_grace_period: ${{ steps.check_age.outputs.is_grace_period }}
     steps:
       - name: "🔽 Checkout Repository"
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: "🏷️ Get Latest Release Version"
         id: get_version
@@ -62,7 +67,7 @@ jobs:
 
       - name: "🗄️ Restore Publication Success Cache"
         id: cache_restore
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ./.cache
           key: verification-flag-v${{ steps.get_version.outputs.RELEASE_VERSION }}
@@ -473,7 +478,7 @@ jobs:
 
       - name: "💾 Save Success Flag to Cache"
         if: env.ALL_PUBLISHED == 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ./.cache
           key: ${{ needs.setup.outputs.cache-key }}

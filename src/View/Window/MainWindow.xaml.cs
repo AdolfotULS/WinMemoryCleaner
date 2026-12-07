@@ -67,6 +67,7 @@ namespace WinMemoryCleaner
             AutoOptimizationIntervalSlider.AddHandler(PreviewMouseLeftButtonDownEvent, sliderPreviewMouseLeftButtonDownEvent, true);
             AutoOptimizationMemoryUsageSlider.AddHandler(PreviewMouseLeftButtonDownEvent, sliderPreviewMouseLeftButtonDownEvent, true);
             FontSizeSlider.AddHandler(PreviewMouseLeftButtonDownEvent, sliderPreviewMouseLeftButtonDownEvent, true);
+            StandbyListThresholdSlider.AddHandler(PreviewMouseLeftButtonDownEvent, sliderPreviewMouseLeftButtonDownEvent, true);
         }
 
         /// <summary>
@@ -213,8 +214,6 @@ namespace WinMemoryCleaner
             }
             else
             {
-                _viewModel.IsBusy = false;
-                
              // Wait for the button to be enabled before trying to refocus it
            // The button is disabled while IsOptimizationRunning = true
                 Dispatcher.BeginInvoke(new Action(() =>

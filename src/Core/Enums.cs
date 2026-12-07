@@ -105,6 +105,16 @@ namespace WinMemoryCleaner
             Dark,
             Light
         }
+
+        /// <summary>
+        /// Theme preference persisted in the settings (System follows the Windows app theme)
+        /// </summary>
+        public enum ThemeMode
+        {
+            System,
+            Dark,
+            Light
+        }
     }
 }
 

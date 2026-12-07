@@ -1150,7 +1150,7 @@ namespace WinMemoryCleaner.Test
                 Assert.DoesNotThrow(() => { var runOnStartup = Settings.RunOnStartup; });
             }
 
-            [Test]
+            [Test, NUnit.Framework.Category("Integration")]
             public void Save_DoesNotThrow()
             {
                 Assert.DoesNotThrow(() => Settings.Save());

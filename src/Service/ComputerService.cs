@@ -1,7 +1,9 @@
 ﻿using Microsoft.Win32.SafeHandles;
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -17,7 +19,11 @@ namespace WinMemoryCleaner
     {
         #region Fields
 
+        // "Memory Compression" is the name reported by Process.ProcessName (Windows 10+), "MemCompression" is kept as a fallback
+        private static readonly string[] _memoryCompressionProcessNames = { "Memory Compression", "MemCompression" };
+
         private Memory _memory = new Memory(new Structs.Windows.MemoryStatusEx());
+        private volatile int _memoryListInformationState; // 0 = unknown, 1 = available, -1 = unavailable (privilege not held or not supported)
         private OperatingSystem _operatingSystem;
 
         #endregion
@@ -38,7 +44,21 @@ namespace WinMemoryCleaner
                     if (!NativeMethods.GlobalMemoryStatusEx(memoryStatusEx))
                         Logger.Error(new Win32Exception(Marshal.GetLastWin32Error()));
 
-                    _memory = new Memory(memoryStatusEx);
+                    var memory = new Memory(memoryStatusEx);
+
+                    // Best-effort extra stats (standby list, modified list and compressed memory)
+                    long modifiedList;
+                    long standbyList;
+
+                    if (TryGetMemoryListSizes(out standbyList, out modifiedList))
+                    {
+                        memory.ModifiedList = CreateMemorySize(modifiedList, memoryStatusEx.TotalPhys);
+                        memory.StandbyList = CreateMemorySize(standbyList, memoryStatusEx.TotalPhys);
+                    }
+
+                    memory.Compressed = CreateMemorySize(GetCompressedMemorySize(), memoryStatusEx.TotalPhys);
+
+                    _memory = memory;
                 }
                 catch (Exception e)
                 {
@@ -58,16 +78,18 @@ namespace WinMemoryCleaner
             {
                 if (_operatingSystem == null)
                 {
-                    var operatingSystem = Environment.OSVersion;
+                    var version = GetOperatingSystemVersion();
 
                     _operatingSystem = new OperatingSystem
                     {
-                        Is64Bit = Environment.Is64BitOperatingSystem,
-                        IsWindows7OrGreater = (operatingSystem.Version.Major > 6) || (operatingSystem.Version.Major == 6 && operatingSystem.Version.Minor >= 1),
-                        IsWindows8OrGreater = operatingSystem.Version.Major >= 6.2,
-                        IsWindows81OrGreater = operatingSystem.Version.Major >= 6.3,
-                        IsWindowsVistaOrGreater = operatingSystem.Version.Major >= 6,
-                        IsWindowsXpOrGreater = operatingSystem.Version.Major >= 5.1
+                        Build = Math.Max(version.Build, 0),
+                        Is64Bit = IntPtr.Size == 8, // Struct layouts follow the pointer size of the current process
+                        IsWindows11OrGreater = version.Major > 10 || (version.Major == 10 && version.Build >= 22000),
+                        IsWindows7OrGreater = version >= new Version(6, 1),
+                        IsWindows8OrGreater = version >= new Version(6, 2),
+                        IsWindows81OrGreater = version >= new Version(6, 3),
+                        IsWindowsVistaOrGreater = version >= new Version(6, 0),
+                        IsWindowsXpOrGreater = version >= new Version(5, 1)
                     };
                 }
 
@@ -96,7 +118,7 @@ namespace WinMemoryCleaner
             return NativeMethods.CreateFile
             (
                 @"\\.\" + driveLetter.TrimEnd(':', '\\') + ":",
-                FileAccess.ReadWrite,
+                Constants.Windows.File.GenericReadWrite,
                 FileShare.Read | FileShare.Write,
                 IntPtr.Zero,
                 FileMode.Open,
@@ -171,6 +193,246 @@ namespace WinMemoryCleaner
                 return new Win32Exception(error, string.Format(System.Globalization.CultureInfo.InvariantCulture, "NTSTATUS 0x{0:X8}", status));
 
             return new Win32Exception(error);
+        }
+
+        /// <summary>
+        /// Creates a <see cref="MemorySize" /> with its percentage relative to the total physical memory.
+        /// </summary>
+        /// <param name="bytes">The size, in bytes</param>
+        /// <param name="totalPhysical">The total physical memory, in bytes</param>
+        private static MemorySize CreateMemorySize(long bytes, long totalPhysical)
+        {
+            var memorySize = new MemorySize(bytes);
+
+            if (bytes > 0 && totalPhysical > 0)
+                memorySize.Percentage = (int)Math.Min(100, bytes * 100.0 / totalPhysical);
+
+            return memorySize;
+        }
+
+        /// <summary>
+        /// Gets the compressed memory size: the working set of the "Memory Compression" process (Windows 10+).
+        /// Its working set is read from the process snapshot, so no handle to the protected process is required.
+        /// </summary>
+        /// <returns>The size in bytes, or 0 when the process is not found</returns>
+        private static long GetCompressedMemorySize()
+        {
+            try
+            {
+                foreach (var name in _memoryCompressionProcessNames)
+                {
+                    var processes = Process.GetProcessesByName(name);
+
+                    try
+                    {
+                        if (processes.Length == 0)
+                            continue;
+
+                        var size = 0L;
+
+                        foreach (var process in processes)
+                            size += process.WorkingSet64;
+
+                        return size;
+                    }
+                    finally
+                    {
+                        foreach (var process in processes)
+                            process.Dispose();
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                Logger.Debug(e);
+            }
+
+            return 0;
+        }
+
+        /// <summary>
+        /// Gets the real operating system version using RtlGetVersion, which is not affected by the manifest compatibility shims.
+        /// Falls back to <see cref="Environment.OSVersion" /> on failure.
+        /// </summary>
+        /// <returns>The operating system version (major, minor, build)</returns>
+        private static Version GetOperatingSystemVersion()
+        {
+            try
+            {
+                var osVersionInfoEx = new Structs.Windows.OsVersionInfoEx();
+                osVersionInfoEx.OsVersionInfoSize = Marshal.SizeOf(typeof(Structs.Windows.OsVersionInfoEx));
+
+                if (NativeMethods.RtlGetVersion(ref osVersionInfoEx) >= 0 && osVersionInfoEx.MajorVersion > 0)
+                    return new Version(osVersionInfoEx.MajorVersion, osVersionInfoEx.MinorVersion, Math.Max(osVersionInfoEx.BuildNumber, 0));
+            }
+            catch (Exception e)
+            {
+                Logger.Debug(e);
+            }
+
+            var version = Environment.OSVersion.Version;
+
+            return new Version(version.Major, version.Minor, Math.Max(version.Build, 0));
+        }
+
+        /// <summary>
+        /// Takes a case-insensitive snapshot of the process exclusion list, with and without the ".exe" extension.
+        /// The UI thread can modify the list while an optimization runs on a background thread,
+        /// so it is copied first and the copy is retried when a concurrent change invalidates the enumeration.
+        /// </summary>
+        /// <returns>The process names to exclude</returns>
+        private static HashSet<string> GetProcessExclusionListSnapshot()
+        {
+            for (var attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    var snapshot = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+                    foreach (var name in Settings.ProcessExclusionList)
+                    {
+                        if (string.IsNullOrWhiteSpace(name))
+                            continue;
+
+                        var processName = name.Trim();
+
+                        snapshot.Add(processName);
+
+                        if (processName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                            snapshot.Add(processName.Substring(0, processName.Length - 4));
+                        else
+                            snapshot.Add(processName + ".exe");
+                    }
+
+                    return snapshot;
+                }
+                catch (InvalidOperationException)
+                {
+                    if (attempt >= 3)
+                        throw;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Determines whether the process is the protected "Memory Compression" process.
+        /// </summary>
+        /// <param name="processName">The process name</param>
+        private static bool IsMemoryCompressionProcess(string processName)
+        {
+            return _memoryCompressionProcessNames.Contains(processName, StringComparer.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// Determines whether an NTSTATUS code means the information class is not supported
+        /// (e.g. Combined Page List with VBS/HVCI enabled).
+        /// </summary>
+        /// <param name="status">The NTSTATUS code</param>
+        private static bool IsNtStatusNotSupported(int status)
+        {
+            return status == Constants.Windows.NtStatus.NotSupported || status == Constants.Windows.NtStatus.InvalidInfoClass;
+        }
+
+        /// <summary>
+        /// Sends a file system control code (without input/output buffers) to a volume and logs the Win32 error on failure.
+        /// ERROR_INVALID_FUNCTION and ERROR_NOT_SUPPORTED mean the control code is not supported on this volume (debug log only).
+        /// </summary>
+        /// <param name="handle">The volume handle</param>
+        /// <param name="controlCode">The control code</param>
+        /// <param name="controlCodeName">The control code name (for the log)</param>
+        /// <param name="volume">The volume name (for the log)</param>
+        private static void SendVolumeControlCode(SafeFileHandle handle, int controlCode, string controlCodeName, string volume)
+        {
+            int bytesReturned;
+
+            if (NativeMethods.DeviceIoControl(handle, controlCode, IntPtr.Zero, 0, IntPtr.Zero, 0, out bytesReturned, IntPtr.Zero))
+                return;
+
+            var error = Marshal.GetLastWin32Error();
+
+            if (error == Constants.Windows.SystemErrorCode.ErrorInvalidFunction || error == Constants.Windows.SystemErrorCode.ErrorNotSupported)
+                Logger.Debug(string.Format(CultureInfo.InvariantCulture, "{0} is not supported on volume {1}", controlCodeName, volume));
+            else
+                Logger.Warning(string.Format(CultureInfo.InvariantCulture, "{0} failed on volume {1}: {2}", controlCodeName, volume, new Win32Exception(error).Message));
+        }
+
+        /// <summary>
+        /// Gets the standby list and modified list sizes using NtQuerySystemInformation(SystemMemoryListInformation).
+        /// Requires SeProfileSingleProcessPrivilege. Best-effort: once it fails, it is not queried again.
+        /// </summary>
+        /// <param name="standbyList">The standby list size (all priorities), in bytes</param>
+        /// <param name="modifiedList">The modified list size, in bytes</param>
+        /// <returns><c>true</c> if the sizes were read; otherwise, <c>false</c></returns>
+        private bool TryGetMemoryListSizes(out long standbyList, out long modifiedList)
+        {
+            standbyList = 0;
+            modifiedList = 0;
+
+            if (_memoryListInformationState < 0)
+                return false;
+
+            try
+            {
+                if (!OperatingSystem.HasStandbyList)
+                {
+                    _memoryListInformationState = -1;
+                    return false;
+                }
+
+                // The privilege is process-wide and stays enabled, so it is requested only once (avoids logging on every refresh)
+                if (_memoryListInformationState == 0)
+                {
+                    if (!SetIncreasePrivilege(Constants.Windows.Privilege.SeProfSingleProcessName))
+                    {
+                        _memoryListInformationState = -1;
+                        return false;
+                    }
+
+                    _memoryListInformationState = 1;
+                }
+
+                // SYSTEM_MEMORY_LIST_INFORMATION (all fields are ULONG_PTR):
+                // [0] ZeroPageCount, [1] FreePageCount, [2] ModifiedPageCount, [3] ModifiedNoWritePageCount, [4] BadPageCount,
+                // [5..12] PageCountByPriority (standby pages per priority), [13..20] RepurposedPagesByPriority, [21] ModifiedPageCountPageFile
+                const int fields = 22;
+                var length = fields * IntPtr.Size;
+                var buffer = Marshal.AllocHGlobal(length);
+
+                try
+                {
+                    uint returnLength;
+                    var status = NativeMethods.NtQuerySystemInformation(Constants.Windows.SystemInformationClass.SystemMemoryListInformation, buffer, (uint)length, out returnLength);
+
+                    if (status < 0)
+                    {
+                        _memoryListInformationState = -1;
+                        Logger.Debug(CreateNtStatusException(status), "SystemMemoryListInformation is not available");
+                        return false;
+                    }
+
+                    var pageSize = (long)Environment.SystemPageSize;
+
+                    if (pageSize <= 0)
+                        pageSize = 4096;
+
+                    modifiedList = Marshal.ReadIntPtr(buffer, 2 * IntPtr.Size).ToInt64() * pageSize;
+
+                    for (var i = 5; i <= 12; i++)
+                        standbyList += Marshal.ReadIntPtr(buffer, i * IntPtr.Size).ToInt64() * pageSize;
+
+                    return true;
+                }
+                finally
+                {
+                    Marshal.FreeHGlobal(buffer);
+                }
+            }
+            catch (Exception e)
+            {
+                _memoryListInformationState = -1;
+                Logger.Debug(e);
+                return false;
+            }
         }
 
         #endregion
@@ -307,7 +569,8 @@ namespace WinMemoryCleaner
             // Optimize Standby List
             if ((areas & (Enums.Memory.Areas.StandbyList | Enums.Memory.Areas.StandbyListLowPriority)) != 0)
             {
-                var lowPriority = (areas & Enums.Memory.Areas.StandbyListLowPriority) != 0;
+                // When both are selected the full purge runs, because it already includes the low priority standby list
+                var lowPriority = (areas & Enums.Memory.Areas.StandbyListLowPriority) != 0 && (areas & Enums.Memory.Areas.StandbyList) == 0;
                 var standbyList = lowPriority ? Localizer.String.StandbyListLowPriority : Localizer.String.StandbyList;
 
                 try
@@ -512,7 +775,16 @@ namespace WinMemoryCleaner
 
                 handle = GCHandle.Alloc(memoryCombineInformationEx, GCHandleType.Pinned);
 
-                ThrowIfNtStatusFailed(NativeMethods.NtSetSystemInformation(Constants.Windows.SystemInformationClass.SystemCombinePhysicalMemoryInformation, handle.AddrOfPinnedObject(), (uint)Marshal.SizeOf(memoryCombineInformationEx)));
+                var status = NativeMethods.NtSetSystemInformation(Constants.Windows.SystemInformationClass.SystemCombinePhysicalMemoryInformation, handle.AddrOfPinnedObject(), (uint)Marshal.SizeOf(memoryCombineInformationEx));
+
+                // Memory combining can be unavailable (e.g. VBS/HVCI enabled): not an error
+                if (IsNtStatusNotSupported(status))
+                {
+                    Logger.Debug(string.Format(CultureInfo.InvariantCulture, "Combined page list is not supported on this system (NTSTATUS 0x{0:X8})", status));
+                    return;
+                }
+
+                ThrowIfNtStatusFailed(status);
             }
             finally
             {
@@ -547,61 +819,13 @@ namespace WinMemoryCleaner
                     if (handle == null || handle.IsInvalid)
                         continue;
 
-                    int bytesReturned;
-
+                    // Failures are logged per volume (not supported on this volume = debug log only) and do not stop the flush
                     if (OperatingSystem.IsWindows7OrGreater)
                     {
-                        try
-                        {
-                            var buffer = Marshal.AllocHGlobal(1);
-
-                            try
-                            {
-                                if (!NativeMethods.DeviceIoControl(
-                                    handle,
-                                    Constants.Windows.Drive.IoControlResetWriteOrder,
-                                    buffer,
-                                    1,
-                                    IntPtr.Zero,
-                                    0,
-                                    out bytesReturned,
-                                    IntPtr.Zero))
-                                {
-                                    throw new Win32Exception(Marshal.GetLastWin32Error());
-                                }
-                            }
-                            finally
-                            {
-                                Marshal.FreeHGlobal(buffer);
-                            }
-                        }
-                        catch
-                        {
-                            // ignored
-                        }
+                        SendVolumeControlCode(handle, Constants.Windows.Drive.IoControlResetWriteOrder, "FSCTL_RESET_WRITE_ORDER", drive.Name);
 
                         if (OperatingSystem.IsWindows8OrGreater)
-                        {
-                            try
-                            {
-                                if (!NativeMethods.DeviceIoControl(
-                                    handle,
-                                    Constants.Windows.Drive.FsctlDiscardVolumeCache,
-                                    IntPtr.Zero,
-                                    0,
-                                    IntPtr.Zero,
-                                    0,
-                                    out bytesReturned,
-                                    IntPtr.Zero))
-                                {
-                                    throw new Win32Exception(Marshal.GetLastWin32Error());
-                                }
-                            }
-                            catch
-                            {
-                                // ignored
-                            }
-                        }
+                            SendVolumeControlCode(handle, Constants.Windows.Drive.FsctlDiscardVolumeCache, "FSCTL_DISCARD_VOLUME_CACHE", drive.Name);
                     }
 
                     if (!NativeMethods.FlushFileBuffers(handle))
@@ -704,19 +928,20 @@ namespace WinMemoryCleaner
                 throw new Exception(string.Format(Localizer.Culture, Localizer.String.ErrorAdminPrivilegeRequired, Constants.Windows.Privilege.SeIncreaseQuotaName));
 
             var handle = default(GCHandle);
+            int status;
 
             try
             {
                 object systemFileCacheInformation;
 
-                if (OperatingSystem.Is64Bit)
+                if (IntPtr.Size == 8) // Struct layout follows the pointer size of the current process
                     systemFileCacheInformation = new Structs.Windows.SystemFileCacheInformation64 { MinimumWorkingSet = -1L, MaximumWorkingSet = -1L };
                 else
                     systemFileCacheInformation = new Structs.Windows.SystemFileCacheInformation32 { MinimumWorkingSet = int.MaxValue, MaximumWorkingSet = int.MaxValue };
 
                 handle = GCHandle.Alloc(systemFileCacheInformation, GCHandleType.Pinned);
 
-                ThrowIfNtStatusFailed(NativeMethods.NtSetSystemInformation(Constants.Windows.SystemInformationClass.SystemFileCacheInformation, handle.AddrOfPinnedObject(), (uint)Marshal.SizeOf(systemFileCacheInformation)));
+                status = NativeMethods.NtSetSystemInformation(Constants.Windows.SystemInformationClass.SystemFileCacheInformation, handle.AddrOfPinnedObject(), (uint)Marshal.SizeOf(systemFileCacheInformation));
             }
             finally
             {
@@ -730,6 +955,13 @@ namespace WinMemoryCleaner
                     // ignored
                 }
             }
+
+            // Primary path succeeded: the cache was already flushed, do not flush it twice
+            if (status >= 0)
+                return;
+
+            // Fallback: SetSystemFileCacheSize with (SIZE_T)-1 also flushes the system file cache
+            Logger.Debug(CreateNtStatusException(status), "SystemFileCacheInformation failed, falling back to SetSystemFileCacheSize");
 
             var fileCacheSize = IntPtr.Subtract(IntPtr.Zero, 1); // Flush
 
@@ -747,9 +979,13 @@ namespace WinMemoryCleaner
                 throw new Exception(string.Format(Localizer.Culture, Localizer.String.ErrorMemoryAreaOptimizationNotSupported, Localizer.String.WorkingSet));
 
             var errors = new StringBuilder();
+            var processExclusionList = GetProcessExclusionListSnapshot();
 
-            if (Settings.ProcessExclusionList.Any())
+            if (processExclusionList.Count > 0)
             {
+                // PROCESS_QUERY_LIMITED_INFORMATION does not exist before Windows Vista
+                var processAccess = Constants.Windows.ProcessAccess.SetQuota | (OperatingSystem.IsWindowsVistaOrGreater ? Constants.Windows.ProcessAccess.QueryLimitedInformation : Constants.Windows.ProcessAccess.QueryInformation);
+
                 // Check privilege
                 if (!SetIncreasePrivilege(Constants.Windows.Privilege.SeDebugName))
                     throw new Exception(string.Format(Localizer.Culture, Localizer.String.ErrorAdminPrivilegeRequired, Constants.Windows.Privilege.SeDebugName));
@@ -764,11 +1000,31 @@ namespace WinMemoryCleaner
                     {
                         try
                         {
-                            if (Settings.ProcessExclusionList.Contains(process.ProcessName, StringComparer.OrdinalIgnoreCase))
+                            var processId = process.Id;
+                            var processName = process.ProcessName;
+
+                            // System Idle Process (0), System (4) and Memory Compression are protected and must not be trimmed
+                            if (processId == 0 || processId == 4 || IsMemoryCompressionProcess(processName))
                                 continue;
 
-                            if (!NativeMethods.EmptyWorkingSet(process.Handle))
+                            if (processExclusionList.Contains(processName))
+                                continue;
+
+                            // process.Handle requests PROCESS_ALL_ACCESS, which fails on protected processes: request only what EmptyWorkingSet needs
+                            var processHandle = NativeMethods.OpenProcess(processAccess, false, processId);
+
+                            if (processHandle == IntPtr.Zero)
                                 throw new Win32Exception(Marshal.GetLastWin32Error());
+
+                            try
+                            {
+                                if (!NativeMethods.EmptyWorkingSet(processHandle))
+                                    throw new Win32Exception(Marshal.GetLastWin32Error());
+                            }
+                            finally
+                            {
+                                NativeMethods.CloseHandle(processHandle);
+                            }
                         }
                         catch (InvalidOperationException)
                         {

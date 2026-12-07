@@ -277,7 +277,8 @@ namespace WinMemoryCleaner
                     var stackTrace = new StackTrace(exception, true);
                     if (stackTrace != null && stackTrace.FrameCount > 0)
                     {
-                        var frame = stackTrace.GetFrame(stackTrace.FrameCount - 1);
+                        // Frame 0 is the throw site; the last frame is the outermost caller that caught it
+                        var frame = stackTrace.GetFrame(0);
 
                         if (frame != null)
                         {

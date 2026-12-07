@@ -14,20 +14,42 @@ namespace WinMemoryCleaner
         /// </summary>
         public TrayIconContextMenuControl()
         {
-            BackColor = ThemeManager.PrimaryBackgroundColor;
-            ForeColor = ThemeManager.SecondaryForegroundColor;
             Padding = new Padding(4);
             Renderer = new ToolStripRenderer();
             ShowCheckMargin = false;
-            ShowImageMargin = false;            
+            ShowImageMargin = false;
 
             // Rounded border
             var windowCornerPreference = Constants.Windows.DesktopWindowManager.Value.WindowCornerPreferenceRound;
-            NativeMethods.DwmSetWindowAttribute(Handle, Constants.Windows.DesktopWindowManager.Attribute.WindowCornerPreference, ref windowCornerPreference, sizeof(int));
+            SetWindowAttribute(Constants.Windows.DesktopWindowManager.Attribute.WindowCornerPreference, windowCornerPreference);
+
+            ApplyTheme();
+        }
+
+        /// <summary>
+        /// Re-reads the theme colors and applies them to the menu and its DWM border. Call after the theme changes.
+        /// </summary>
+        public void ApplyTheme()
+        {
+            BackColor = ThemeManager.PrimaryBackgroundColor;
+            ForeColor = ThemeManager.SecondaryForegroundColor;
 
             // Border color
             var borderColor = ColorTranslator.ToWin32(GetBorderColor());
-            NativeMethods.DwmSetWindowAttribute(Handle, Constants.Windows.DesktopWindowManager.Attribute.BorderColor, ref borderColor, sizeof(int));
+            SetWindowAttribute(Constants.Windows.DesktopWindowManager.Attribute.BorderColor, borderColor);
+
+            Invalidate(true);
+        }
+
+        /// <summary>
+        /// Sets a DWM window attribute on the menu window.
+        /// </summary>
+        /// <param name="attribute">The attribute</param>
+        /// <param name="value">The value</param>
+        /// <returns><c>true</c> if the attribute was applied; <c>false</c> if it is not supported (e.g. before Windows 11)</returns>
+        private bool SetWindowAttribute(int attribute, int value)
+        {
+            return NativeMethods.DwmSetWindowAttribute(Handle, attribute, ref value, sizeof(int)) == 0;
         }
 
         /// <summary>

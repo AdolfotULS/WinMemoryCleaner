@@ -86,7 +86,22 @@ namespace WinMemoryCleaner
                 return;
 
             // Notification Areas (Menu)
+            // Initialize runs again on language change / reset: dispose the previous menu so its window handle is not leaked
+            var previousContextMenuStrip = _notifyIcon.ContextMenuStrip;
+
             _notifyIcon.ContextMenuStrip = new TrayIconContextMenuControl();
+
+            if (previousContextMenuStrip != null)
+            {
+                try
+                {
+                    previousContextMenuStrip.Dispose();
+                }
+                catch (Exception ex)
+                {
+                    Logger.Debug(ex);
+                }
+            }
 
             // Optimize
             _notifyIcon.ContextMenuStrip.Items.Add(Localizer.String.Optimize, null, (sender, args) =>
@@ -207,6 +222,22 @@ namespace WinMemoryCleaner
 
                 try
                 {
+                    // NotifyIcon.Dispose does not dispose its ContextMenuStrip
+                    if (_notifyIcon != null && _notifyIcon.ContextMenuStrip != null)
+                    {
+                        var contextMenuStrip = _notifyIcon.ContextMenuStrip;
+
+                        _notifyIcon.ContextMenuStrip = null;
+                        contextMenuStrip.Dispose();
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Logger.Debug(ex);
+                }
+
+                try
+                {
                     if (_notifyIcon != null)
                         _notifyIcon.Dispose();
                 }
@@ -240,6 +271,29 @@ namespace WinMemoryCleaner
             catch (Exception ex)
             {
                 Logger.Debug(ex);
+            }
+        }
+
+        /// <summary>
+        /// Creates an icon from a bitmap. The returned icon owns its own handle; the temporary HICON is always destroyed.
+        /// </summary>
+        /// <param name="image">The image</param>
+        /// <returns>A new icon the caller must dispose</returns>
+        private static Icon CreateIcon(Bitmap image)
+        {
+            var handle = image.GetHicon();
+
+            try
+            {
+                using (var icon = Icon.FromHandle(handle))
+                {
+                    // Clone copies the HICON, so the clone stays valid after the temporary handle is destroyed
+                    return (Icon)icon.Clone();
+                }
+            }
+            finally
+            {
+                NativeMethods.DestroyIcon(handle);
             }
         }
 
@@ -340,9 +394,18 @@ namespace WinMemoryCleaner
         {
             try
             {
-                using (var image = new Bitmap(16, 16))
+                // Sized to the system small icon (16 px at 100% DPI, 20/24/32 px at 125/150/200%) so it stays crisp when scaled
+                var iconSize = SystemInformation.SmallIconSize;
+
+                if (iconSize.Width < 16 || iconSize.Height < 16)
+                    iconSize = new Size(16, 16);
+
+                // Every coordinate below was designed for a 16x16 icon
+                var scale = iconSize.Height / 16F;
+
+                using (var image = new Bitmap(iconSize.Width, iconSize.Height))
                 using (var graphics = Graphics.FromImage(image))
-                using (var font = new Font("Consolas", 14F, FontStyle.Regular, GraphicsUnit.Pixel))
+                using (var font = new Font("Consolas", 14F * scale, FontStyle.Regular, GraphicsUnit.Pixel))
                 using (var format = new StringFormat())
                 using (var backgroundBrush = GetBackgroundBrush(memory, isOptimizing))
                 using (var textBrush = GetTextBrush(memory, isOptimizing))
@@ -362,10 +425,13 @@ namespace WinMemoryCleaner
                     {
                         using (var path = new GraphicsPath())
                         {
-                            path.AddArc(0, 0, 10, 10, 180, 90);
-                            path.AddArc(5, 0, 10, 10, 270, 90);
-                            path.AddArc(5, 5, 10, 10, 0, 90);
-                            path.AddArc(0, 5, 10, 10, 90, 90);
+                            var diameter = 10F * scale;
+                            var offset = 5F * scale;
+
+                            path.AddArc(0, 0, diameter, diameter, 180, 90);
+                            path.AddArc(offset, 0, diameter, diameter, 270, 90);
+                            path.AddArc(offset, offset, diameter, diameter, 0, 90);
+                            path.AddArc(0, offset, diameter, diameter, 90, 90);
                             path.CloseFigure();
 
                             graphics.FillPath(backgroundBrush, path);
@@ -373,18 +439,9 @@ namespace WinMemoryCleaner
                     }
 
                     // Draw text
-                    graphics.DrawString(string.Format(CultureInfo.InvariantCulture, "{0:00}", memory.Physical.Used.Percentage == 100 ? 99 : memory.Physical.Used.Percentage), font, textBrush, 8F, 9F, format);
+                    graphics.DrawString(string.Format(CultureInfo.InvariantCulture, "{0:00}", memory.Physical.Used.Percentage == 100 ? 99 : memory.Physical.Used.Percentage), font, textBrush, 8F * scale, 9F * scale, format);
 
-                    var handle = image.GetHicon();
-
-                    using (var icon = Icon.FromHandle(handle))
-                    {
-                        var clonedIcon = (Icon)icon.Clone();
-
-                        NativeMethods.DestroyIcon(handle);
-
-                        return clonedIcon;
-                    }
+                    return CreateIcon(image);
                 }
             }
             catch
@@ -425,16 +482,7 @@ namespace WinMemoryCleaner
 
                     graphics.DrawImage(image, new Point(0, 0));
 
-                    var handle = rotatedImage.GetHicon();
-
-                    using (var tempIcon = Icon.FromHandle(handle))
-                    {
-                        var clonedIcon = (Icon)tempIcon.Clone();
-
-                        NativeMethods.DestroyIcon(handle);
-
-                        return clonedIcon;
-                    }
+                    return CreateIcon(rotatedImage);
                 }
             }
             catch
@@ -520,6 +568,43 @@ namespace WinMemoryCleaner
         }
 
         /// <summary>
+        /// Determines whether the user should not be disturbed: Focus Assist (quiet hours), a full screen Direct3D app (e.g. a game),
+        /// presentation mode or a busy full screen app.
+        /// </summary>
+        /// <returns><c>true</c> if the user is busy; otherwise, <c>false</c> (also when the state cannot be queried).</returns>
+        public static bool IsUserBusy()
+        {
+            try
+            {
+                // SHQueryUserNotificationState requires Windows Vista or later
+                if (Environment.OSVersion.Version.Major < 6)
+                    return false;
+
+                int state;
+
+                if (NativeMethods.SHQueryUserNotificationState(out state) != 0)
+                    return false;
+
+                switch (state)
+                {
+                    case 2: // QUNS_BUSY
+                    case 3: // QUNS_RUNNING_D3D_FULL_SCREEN
+                    case 4: // QUNS_PRESENTATION_MODE
+                    case 6: // QUNS_QUIET_TIME (Windows 8+)
+                        return true;
+
+                    default:
+                        return false;
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.Debug(ex);
+                return false;
+            }
+        }
+
+        /// <summary>
         /// Shows or hides the loading cursor and enables/disables the context menu
         /// </summary>
         /// <param name="running">if set to <c>true</c> shows loading cursor and disables menu</param>
@@ -554,6 +639,10 @@ namespace WinMemoryCleaner
             if (_notifyIcon == null)
                 return;
 
+            // Respect Focus Assist / full screen apps / presentations: only warnings and errors get through
+            if (icon != Enums.Icon.Notification.Warning && icon != Enums.Icon.Notification.Error && IsUserBusy())
+                return;
+
             RunOnUiThread(() =>
             {
                 lock (_disposeLock)
@@ -561,8 +650,10 @@ namespace WinMemoryCleaner
                     if (_disposed)
                         return;
 
-                    _notifyIcon.Visible = false;
-                    _notifyIcon.Visible = true;
+                    // Toggling Visible off/on deletes and re-adds the tray icon (flicker) and dismisses the previous toast,
+                    // so the icon is only made visible when it is not already
+                    if (!_notifyIcon.Visible)
+                        _notifyIcon.Visible = true;
 
                     _notifyIcon.ShowBalloonTip(timeout * 1000, title, message, (ToolTipIcon)icon);
                 }
@@ -612,6 +703,29 @@ namespace WinMemoryCleaner
                     Logger.Debug(ex);
                 }
             }
+        }
+
+        /// <summary>
+        /// Re-applies the current theme colors to the tray icon context menu. Safe to call from any thread.
+        /// </summary>
+        public void RefreshTheme()
+        {
+            if (_notifyIcon == null)
+                return;
+
+            RunOnUiThread(() =>
+            {
+                lock (_disposeLock)
+                {
+                    if (_disposed)
+                        return;
+
+                    var contextMenu = _notifyIcon.ContextMenuStrip as TrayIconContextMenuControl;
+
+                    if (contextMenu != null)
+                        contextMenu.ApplyTheme();
+                }
+            });
         }
 
         /// <summary>

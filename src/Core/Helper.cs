@@ -302,6 +302,73 @@ namespace WinMemoryCleaner
         }
 
         /// <summary>
+        /// Enables or disables the Windows efficiency mode (EcoQoS power throttling) for the current process.
+        /// No-op on Windows versions without SetProcessInformation (before Windows 8) or power throttling (before Windows 10 1709).
+        /// </summary>
+        /// <param name="enabled">If true, the process runs on EcoQoS; if false, it explicitly opts out of execution speed throttling.</param>
+        /// <returns>True if the setting was applied; otherwise, false.</returns>
+        public static bool SetEfficiencyMode(bool enabled)
+        {
+            // Never re-enable it while an optimization is running (SetPriority runs periodically on other threads)
+            if (enabled && System.Threading.Thread.VolatileRead(ref _efficiencyModeSuspensions) > 0)
+                return false;
+
+            try
+            {
+                var state = new NativeMethods.ProcessPowerThrottlingState
+                {
+                    Version = Constants.Windows.PowerThrottling.CurrentVersion,
+                    ControlMask = Constants.Windows.PowerThrottling.ExecutionSpeed,
+                    StateMask = enabled ? Constants.Windows.PowerThrottling.ExecutionSpeed : 0
+                };
+
+                using (var process = Process.GetCurrentProcess())
+                    return NativeMethods.SetProcessInformation(process.Handle, Constants.Windows.PowerThrottling.ProcessPowerThrottling, ref state, System.Runtime.InteropServices.Marshal.SizeOf(typeof(NativeMethods.ProcessPowerThrottlingState)));
+            }
+            catch (EntryPointNotFoundException)
+            {
+                // Windows 7 and earlier
+            }
+            catch (DllNotFoundException)
+            {
+                // ignored
+            }
+            catch (Exception e)
+            {
+                Logger.Debug("Failed to set efficiency mode: " + e.GetMessage());
+            }
+
+            return false;
+        }
+
+        private static int _efficiencyModeSuspensions;
+
+        /// <summary>
+        /// Disables the efficiency mode (EcoQoS) until the returned object is disposed, so an optimization is not throttled.
+        /// While suspended, <see cref="SetEfficiencyMode" /> ignores requests to enable it.
+        /// </summary>
+        /// <returns>An object that ends the suspension when disposed. It does not re-enable the efficiency mode by itself.</returns>
+        public static IDisposable SuspendEfficiencyMode()
+        {
+            System.Threading.Interlocked.Increment(ref _efficiencyModeSuspensions);
+
+            SetEfficiencyMode(false);
+
+            return new EfficiencyModeSuspension();
+        }
+
+        private sealed class EfficiencyModeSuspension : IDisposable
+        {
+            private int _disposed;
+
+            public void Dispose()
+            {
+                if (System.Threading.Interlocked.Exchange(ref _disposed, 1) == 0)
+                    System.Threading.Interlocked.Decrement(ref _efficiencyModeSuspensions);
+            }
+        }
+
+        /// <summary>
         /// Creates or deletes the Start Menu shortcut based on the specified flag.
         /// </summary>
         /// <param name="create">If true, creates the shortcut; if false, deletes it.</param>

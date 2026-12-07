@@ -3,7 +3,6 @@ using System.Collections;
 using System.ComponentModel;
 using System.Configuration.Install;
 using System.Diagnostics;
-using System.Linq;
 using System.Reflection;
 using System.ServiceProcess;
 
@@ -65,13 +64,12 @@ namespace WinMemoryCleaner
             base.OnAfterInstall(savedState);
 
             // Service recommended settings
+            // Only the values the service strictly needs are written: memory areas, priority, notifications and other
+            // user settings are shared with the app (HKLM) and are left as the user configured them
             Settings.AutoOptimizationInterval = Settings.AutoOptimizationInterval == 0 ? 24 : Settings.AutoOptimizationInterval;
             Settings.AutoOptimizationMemoryUsage = Settings.AutoOptimizationMemoryUsage == 0 ? 10 : Settings.AutoOptimizationMemoryUsage;
-            Settings.MemoryAreas = Enums.Memory.Areas.CombinedPageList | Enums.Memory.Areas.ModifiedFileCache | Enums.Memory.Areas.ModifiedPageList | Enums.Memory.Areas.RegistryCache | Enums.Memory.Areas.StandbyList | Enums.Memory.Areas.SystemFileCache | Enums.Memory.Areas.WorkingSet;
-            Settings.RunOnPriority = Enums.Priority.Low;
             Settings.RunOnStartup = false;
-            Settings.ShowOptimizationNotifications = false;
-            Settings.Save();
+            Settings.SaveServiceSettings();
 
             // Remove run on startup
             App.RunOnStartup(false);
@@ -110,29 +108,8 @@ namespace WinMemoryCleaner
         {
             if (WinService.IsInstalled)
             {
-                // Processess that blocks service refresh/uninstallation
-                var processesToKill = new[] { "mmc", "procexp", "procexp64", "taskmgr" };
-                var allProcesses = Process.GetProcesses();
-
-                try
-                {
-                    foreach (var process in allProcesses)
-                    {
-                        try
-                        {
-                            if (process != null && processesToKill.Contains(process.ProcessName, StringComparer.OrdinalIgnoreCase))
-                                process.Kill();
-                        }
-                        catch
-                        {
-                            // ignored (includes processes that exited after the snapshot)
-                        }
-                    }
-                }
-                finally
-                {
-                    Helper.DisposeProcesses(allProcesses);
-                }
+                // Tools such as services.msc (mmc), Task Manager or Process Explorer are no longer killed here:
+                // if one of them holds a handle to the service, the SCM just marks it for deletion and removes it once they close
 
                 ManagedInstallerClass.InstallHelper(new[]
                 {

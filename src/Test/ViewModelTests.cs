@@ -49,6 +49,10 @@ namespace WinMemoryCleaner.Test
                     typeof(App).GetProperty("Version").SetValue(null, version, null);
                 }
 
+                // No Windows theme listener and no real update downloads while testing
+                Settings.ThemeMode = Enums.ThemeMode.Dark;
+                Settings.AutoUpdate = false;
+
                 _computerService = new ComputerService();
                 _hotkeyService = new HotkeyService();
                 _notificationService = new NotificationService(new NotifyIcon());
