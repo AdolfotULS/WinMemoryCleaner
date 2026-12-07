@@ -15,7 +15,7 @@ namespace WinMemoryCleaner
         private string _about, _add, _alwaysOnTop, _autoOptimization, _autoOptimizationInterval, _autoUpdate;
         private string _background;
         private string _close, _closeAfterOptimization, _closeToTheNotificationArea, _collapse, _combinedPageList, _createStartMenuShortcut;
-        private string _dangerLevel, _donate, _donationMessage, _donationTitle;
+        private string _dangerLevel;
         private string _error, _errorAdminPrivilegeRequired, _errorCanNotSaveLog, _errorMemoryAreaOptimizationNotSupported, _errorResetCommand, _everyHour, _exit, _expand;
         private string _free;
         private string _garbageCollector;
@@ -27,8 +27,8 @@ namespace WinMemoryCleaner
         private string _optimizationHotkey, _optimize, _optimizeOnMiddleMouseClick, _optimizing;
         private string _physicalMemory, _processExclusionList;
         private string _reason, _registryCache, _remove, _reset, _resetCommand, _resetConfirmation, _runOnLowPriority, _runOnStartup;
-        private string _schedule, _seconds, _settings, _showMemoryUsage, _showOptimizationNotifications, _showVirtualMemory, _standbyList, _standbyListLowPriority, _startMinimized, _systemFileCache;
-        private string _text, _trayIcon;
+        private string _schedule, _seconds, _settings, _showMemoryUsage, _showOptimizationNotifications, _showVirtualMemory, _skipAutoOptimizationOnFullScreen, _standbyList, _standbyListLowPriority, _standbyListThreshold, _startMinimized, _systemFileCache;
+        private string _text, _theme, _themeDark, _themeLight, _themeSystem, _trayIcon;
         private string _updatedToVersion, _used, _useTransparentBackground;
         private string _virtualMemory;
         private string _warningLevel, _whenFreePhysicalMemoryIsBelow, _workingSet;
@@ -134,27 +134,6 @@ namespace WinMemoryCleaner
         {
             get { return _dangerLevel; }
             private set { _dangerLevel = value.Capitalize(); }
-        }
-
-        [DataMember]
-        public string Donate
-        {
-            get { return _donate; }
-            private set { _donate = value.Capitalize(); }
-        }
-
-        [DataMember]
-        public string DonationMessage
-        {
-            get { return _donationMessage; }
-            private set { _donationMessage = value.Capitalize(); }
-        }
-
-        [DataMember]
-        public string DonationTitle
-        {
-            get { return _donationTitle; }
-            private set { _donationTitle = value.Capitalize(); }
         }
 
         [DataMember]
@@ -452,6 +431,13 @@ namespace WinMemoryCleaner
         }
 
         [DataMember]
+        public string SkipAutoOptimizationOnFullScreen
+        {
+            get { return _skipAutoOptimizationOnFullScreen; }
+            private set { _skipAutoOptimizationOnFullScreen = value.Capitalize(); }
+        }
+
+        [DataMember]
         public string StandbyList
         {
             get { return _standbyList; }
@@ -463,6 +449,13 @@ namespace WinMemoryCleaner
         {
             get { return _standbyListLowPriority; }
             private set { _standbyListLowPriority = value.Capitalize(); }
+        }
+
+        [DataMember]
+        public string StandbyListThreshold
+        {
+            get { return _standbyListThreshold; }
+            private set { _standbyListThreshold = value.Capitalize(); }
         }
 
         [DataMember]
@@ -484,6 +477,34 @@ namespace WinMemoryCleaner
         {
             get { return _text; }
             private set { _text = value.Capitalize(); }
+        }
+
+        [DataMember]
+        public string Theme
+        {
+            get { return _theme; }
+            private set { _theme = value.Capitalize(); }
+        }
+
+        [DataMember]
+        public string ThemeDark
+        {
+            get { return _themeDark; }
+            private set { _themeDark = value.Capitalize(); }
+        }
+
+        [DataMember]
+        public string ThemeLight
+        {
+            get { return _themeLight; }
+            private set { _themeLight = value.Capitalize(); }
+        }
+
+        [DataMember]
+        public string ThemeSystem
+        {
+            get { return _themeSystem; }
+            private set { _themeSystem = value.Capitalize(); }
         }
 
         [DataMember]

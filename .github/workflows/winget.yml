@@ -1,8 +1,8 @@
 name: Submit to WinGet
 
+# Fork policy: manual only. The package identifier, publisher and winget-pkgs fork
+# are derived from the repository owner, so this never submits under the upstream ID.
 on:
-  release:
-    types: [published]
   workflow_dispatch:
     inputs:
       run_submit:
@@ -25,25 +25,26 @@ env:
   PACKAGE_ID: ${{ github.repository_owner }}.WinMemoryCleaner
   DISPLAY_NAME: Windows Memory Cleaner
   BINARY_NAME: WinMemoryCleaner
-  PUBLISHER: Igor Mundstein
+  PUBLISHER: ${{ github.repository_owner }}
+  AUTHOR: Igor Mundstein
 
 jobs:
   submit:
     name: Submit to WinGet
     runs-on: windows-latest
     timeout-minutes: 30
-    if: ${{ github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && (inputs.run_submit == true || inputs.run_submit == 'true')) }}
+    if: ${{ inputs.run_submit == true || inputs.run_submit == 'true' }}
     defaults:
       run:
         shell: bash
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Get latest release info
         id: get_release
-        uses: actions/github-script@v7
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
         with:
           script: |
             const { data: release } = await github.rest.repos.getLatestRelease({
@@ -91,7 +92,7 @@ jobs:
       - name: Fetch repository metadata
         if: steps.check_winget.outputs.skip == 'false'
         id: metadata
-        uses: actions/github-script@v7
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
         with:
           script: |
             const { data: repo } = await github.rest.repos.get({
@@ -105,7 +106,7 @@ jobs:
       - name: Build Tags from repo topics
         if: steps.check_winget.outputs.skip == 'false'
         id: repo_topics
-        uses: actions/github-script@v7
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
         with:
           script: |
             const { data } = await github.rest.repos.getAllTopics({
@@ -173,7 +174,7 @@ jobs:
           Publisher: ${{ env.PUBLISHER }}
           PublisherUrl: https://github.com/${{ github.repository_owner }}
           PublisherSupportUrl: https://github.com/${{ github.repository }}/issues
-          Author: ${{ env.PUBLISHER }}
+          Author: ${{ env.AUTHOR }}
           PackageName: ${{ env.DISPLAY_NAME }}
           PackageUrl: ${{ steps.metadata.outputs.homepage }}
           License: ${{ steps.metadata.outputs.license }}
@@ -272,7 +273,7 @@ jobs:
 
       - name: Build Tags from repo topics
         id: repo_topics
-        uses: actions/github-script@v7
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
         with:
           script: |
             const { data } = await github.rest.repos.getAllTopics({

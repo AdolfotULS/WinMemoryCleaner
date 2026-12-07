@@ -24,8 +24,13 @@ namespace WinMemoryCleaner
         internal static extern bool AttachConsole(int dwProcessId);
 
         [SuppressUnmanagedCodeSecurity]
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        internal static extern bool CloseHandle(IntPtr hObject);
+
+        [SuppressUnmanagedCodeSecurity]
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Auto)]
-        internal static extern SafeFileHandle CreateFile([MarshalAs(UnmanagedType.LPWStr)] string lpFileName, FileAccess dwDesiredAccess, FileShare dwShareMode, IntPtr lpSecurityAttributes, FileMode dwCreationDisposition, int dwFlagsAndAttributes, IntPtr hTemplateFile);
+        internal static extern SafeFileHandle CreateFile([MarshalAs(UnmanagedType.LPWStr)] string lpFileName, uint dwDesiredAccess, FileShare dwShareMode, IntPtr lpSecurityAttributes, FileMode dwCreationDisposition, int dwFlagsAndAttributes, IntPtr hTemplateFile);
 
         [DllImport("user32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
@@ -36,8 +41,9 @@ namespace WinMemoryCleaner
         [return: MarshalAs(UnmanagedType.Bool)]
         internal static extern bool DeviceIoControl(SafeFileHandle hDevice, int dwIoControlCode, IntPtr lpInBuffer, int nInBufferSize, IntPtr lpOutBuffer, int nOutBufferSize, out int lpBytesReturned, IntPtr lpOverlapped);
 
-        [DllImport("dwmapi.dll", SetLastError = true)]
-        internal static extern void DwmSetWindowAttribute(IntPtr hWnd, int attribute, ref int value, int size);
+        // Returns an HRESULT (S_OK = 0), it does not set the last Win32 error
+        [DllImport("dwmapi.dll")]
+        internal static extern int DwmSetWindowAttribute(IntPtr hWnd, int attribute, ref int value, int size);
 
         [SuppressUnmanagedCodeSecurity]
         [DllImport("psapi.dll", SetLastError = true)]
@@ -71,12 +77,26 @@ namespace WinMemoryCleaner
         internal static extern bool LookupPrivilegeValue(string lpSystemName, string lpName, ref long lpLuid);
 
         [SuppressUnmanagedCodeSecurity]
-        [DllImport("ntdll.dll", SetLastError = true)]
+        [DllImport("kernel32.dll", SetLastError = true)]
+        internal static extern IntPtr OpenProcess(int dwDesiredAccess, [MarshalAs(UnmanagedType.Bool)] bool bInheritHandle, int dwProcessId);
+
+        // Returns an NTSTATUS code, it does not set the last Win32 error
+        [SuppressUnmanagedCodeSecurity]
+        [DllImport("ntdll.dll")]
+        internal static extern int NtQuerySystemInformation(int SystemInformationClass, IntPtr SystemInformation, uint SystemInformationLength, out uint ReturnLength);
+
+        // Returns an NTSTATUS code, it does not set the last Win32 error
+        [SuppressUnmanagedCodeSecurity]
+        [DllImport("ntdll.dll")]
         internal static extern int NtSetSystemInformation(int SystemInformationClass, IntPtr SystemInformation, uint SystemInformationLength);
 
         // Converts an NTSTATUS code (returned by Nt* functions) to the equivalent Win32 error code
         [DllImport("ntdll.dll")]
         internal static extern uint RtlNtStatusToDosError(int Status);
+
+        // Returns the real OS version (not affected by the application manifest compatibility shims). Returns an NTSTATUS code
+        [DllImport("ntdll.dll")]
+        internal static extern int RtlGetVersion(ref Structs.Windows.OsVersionInfoEx lpVersionInformation);
 
         [DllImport("user32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
@@ -97,5 +117,31 @@ namespace WinMemoryCleaner
         [DllImport("user32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
         internal static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+
+        // Returns the user notification state (Focus Assist, full screen, presentation). Returns an HRESULT (Windows Vista+)
+        [DllImport("shell32.dll")]
+        internal static extern int SHQueryUserNotificationState(out int pquns);
+
+        // Allows a message through the UIPI filter of this (elevated) process, e.g. "TaskbarCreated" after explorer restarts (Windows Vista+)
+        [DllImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        internal static extern bool ChangeWindowMessageFilter(uint message, uint dwFlag);
+
+        [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        internal static extern uint RegisterWindowMessage(string lpString);
+
+        // Sets process information such as ProcessPowerThrottling (EcoQoS / efficiency mode). Windows 8+, power throttling Windows 10 1709+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        internal static extern bool SetProcessInformation(IntPtr hProcess, int processInformationClass, ref ProcessPowerThrottlingState processInformation, int processInformationSize);
+
+        // PROCESS_POWER_THROTTLING_STATE
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct ProcessPowerThrottlingState
+        {
+            internal uint Version;
+            internal uint ControlMask;
+            internal uint StateMask;
+        }
     }
 }

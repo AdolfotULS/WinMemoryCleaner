@@ -12,6 +12,8 @@ jobs:
   print-reminder:
     name: Submit a file for malware analysis
     runs-on: ubuntu-latest
+    # Upstream-only (upstream secrets, packages and submissions); skipped on forks.
+    if: github.repository == 'IgorMundstein/WinMemoryCleaner'
     steps:
       - name: Form
         run: |

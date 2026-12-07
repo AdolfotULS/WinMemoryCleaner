@@ -70,12 +70,32 @@
         public bool HasWorkingSet { get { return IsWindowsXpOrGreater; } }
 
         /// <summary>
+        /// Gets or sets the operating system build number (e.g. 22000 for the first Windows 11 release).
+        /// </summary>
+        /// <value>
+        /// The build number.
+        /// </value>
+        public int Build { get; set; }
+
+        /// <summary>
         /// Determines whether the current operating system is a 64-bit operating system
         /// </summary>
+        /// <remarks>
+        /// It follows the pointer size of the current process (IntPtr.Size == 8), because it selects the native struct layout
+        /// to marshal and a 32-bit process on a 64-bit operating system (WOW64) must use the 32-bit layout.
+        /// </remarks>
         /// <value>
         ///   <c>true</c> if it is 64-bit; otherwise, <c>false</c>.
         /// </value>
         public bool Is64Bit { get; set; }
+
+        /// <summary>
+        /// Gets or sets a value indicating whether the current operating system is Windows 11 or greater.
+        /// </summary>
+        /// <value>
+        ///   <c>true</c> if it is Windows 11 or greater; otherwise, <c>false</c>.
+        /// </value>
+        public bool IsWindows11OrGreater { get; set; }
 
         /// <summary>
         /// Gets or sets a value indicating whether the current operating system is Windows 7 or greater.

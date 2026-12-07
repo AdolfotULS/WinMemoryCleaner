@@ -15,12 +15,12 @@ namespace WinMemoryCleaner
             /// <summary>  
             /// Memory Combine Information Ex  
             /// </summary>
-            [StructLayout(LayoutKind.Sequential, Pack = 1)]
+            [StructLayout(LayoutKind.Sequential)]
             public struct MemoryCombineInformationEx
             {
-                public IntPtr Handle;
-                public IntPtr PagesCombined;
-                public long Flags;
+                public IntPtr Handle;          // HANDLE
+                public IntPtr PagesCombined;   // ULONG_PTR
+                public uint Flags;             // ULONG (default packing pads the struct to the native size)
             }
 
             /// <summary>  
@@ -56,8 +56,28 @@ namespace WinMemoryCleaner
                 }
             }
 
-            /// <summary>  
-            /// System File Cache Information structure for x86 working set  
+            /// <summary>
+            /// OS Version Info EX structure (RTL_OSVERSIONINFOEXW), filled by RtlGetVersion
+            /// </summary>
+            [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+            public struct OsVersionInfoEx
+            {
+                public int OsVersionInfoSize;
+                public int MajorVersion;
+                public int MinorVersion;
+                public int BuildNumber;
+                public int PlatformId;
+                [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+                public string CsdVersion;
+                public ushort ServicePackMajor;
+                public ushort ServicePackMinor;
+                public ushort SuiteMask;
+                public byte ProductType;
+                public byte Reserved;
+            }
+
+            /// <summary>
+            /// System File Cache Information structure for x86 working set
             /// </summary>
             [StructLayout(LayoutKind.Sequential, Pack = 1)]
             public struct SystemFileCacheInformation32

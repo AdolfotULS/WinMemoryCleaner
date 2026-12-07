@@ -1,4 +1,5 @@
-﻿using System;
+﻿using Microsoft.Win32;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -36,6 +37,13 @@ namespace WinMemoryCleaner
         private static List<Enums.Theme> _themes;
         private static readonly Dictionary<string, WinFormsColor> _colorCache = new Dictionary<string, WinFormsColor>(StringComparer.Ordinal);
         private static DateTime _lastInitializationAttempt = DateTime.MinValue;
+
+        // Theme preference (System follows the Windows app theme)
+        private const string PersonalizeRegistryKey = @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
+        private const string AppsUseLightThemeRegistryValue = "AppsUseLightTheme";
+        private static readonly object _modeLock = new object();
+        private static Enums.ThemeMode _mode = Enums.ThemeMode.Dark;
+        private static bool _isFollowingSystem;
 
         private static Timer InitializeTimer()
         {
@@ -584,6 +592,190 @@ namespace WinMemoryCleaner
             }
         }
 
+        /// <summary>
+        /// Occurs after the applied theme changed (e.g. to refresh the tray icon menu colors). May be raised on any thread.
+        /// </summary>
+        public static event EventHandler ThemeChanged;
+
+        /// <summary>
+        /// Gets the current theme preference.
+        /// </summary>
+        public static Enums.ThemeMode Mode
+        {
+            get
+            {
+                lock (_modeLock)
+                {
+                    return _mode;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Applies a theme preference. System resolves the Windows app theme and keeps following it until another mode is applied.
+        /// </summary>
+        /// <param name="mode">The theme preference.</param>
+        public static void Apply(Enums.ThemeMode mode)
+        {
+            if (!Enum.IsDefined(typeof(Enums.ThemeMode), mode))
+                mode = Enums.ThemeMode.System;
+
+            lock (_modeLock)
+            {
+                _mode = mode;
+
+                if (mode == Enums.ThemeMode.System)
+                    FollowSystem();
+                else
+                    StopFollowingSystem();
+            }
+
+            ApplyTheme(Resolve(mode));
+        }
+
+        /// <summary>
+        /// Gets the Windows app theme (HKCU ... Themes\Personalize AppsUseLightTheme: 0 = dark). Dark when it cannot be read (e.g. before Windows 10).
+        /// </summary>
+        /// <returns>The Windows app theme.</returns>
+        public static Enums.Theme GetSystemTheme()
+        {
+            try
+            {
+                using (var key = Registry.CurrentUser.OpenSubKey(PersonalizeRegistryKey))
+                {
+                    if (key == null)
+                        return Enums.Theme.Dark;
+
+                    var value = key.GetValue(AppsUseLightThemeRegistryValue, null);
+
+                    if (value == null)
+                        return Enums.Theme.Dark;
+
+                    return Convert.ToInt32(value, CultureInfo.InvariantCulture) == 0 ? Enums.Theme.Dark : Enums.Theme.Light;
+                }
+            }
+            catch (Exception e)
+            {
+                Logger.Warning("Failed to read the Windows app theme: " + e.Message);
+                return Enums.Theme.Dark;
+            }
+        }
+
+        private static Enums.Theme Resolve(Enums.ThemeMode mode)
+        {
+            switch (mode)
+            {
+                case Enums.ThemeMode.Dark:
+                    return Enums.Theme.Dark;
+
+                case Enums.ThemeMode.Light:
+                    return Enums.Theme.Light;
+
+                default:
+                    return GetSystemTheme();
+            }
+        }
+
+        private static void ApplyTheme(Enums.Theme theme)
+        {
+            var app = WpfApplication.Current;
+
+            // Application resources must be changed on the UI thread
+            if (app != null && app.Dispatcher != null && !app.Dispatcher.CheckAccess())
+            {
+                if (app.Dispatcher.HasShutdownStarted)
+                    return;
+
+                app.Dispatcher.BeginInvoke((Action)(() => ApplyTheme(theme)));
+                return;
+            }
+
+            bool changed;
+
+            try
+            {
+                changed = Theme != theme;
+
+                if (changed)
+                    Theme = theme;
+            }
+            catch (Exception e)
+            {
+                Logger.Error("Failed to apply theme " + theme + ": " + e.Message);
+                return;
+            }
+
+            if (!changed)
+                return;
+
+            var handler = ThemeChanged;
+
+            if (handler != null)
+            {
+                try
+                {
+                    handler(null, EventArgs.Empty);
+                }
+                catch (Exception e)
+                {
+                    Logger.Error("Theme changed handler failed: " + e.Message);
+                }
+            }
+        }
+
+        private static void FollowSystem()
+        {
+            if (_isFollowingSystem)
+                return;
+
+            // Only the real app follows Windows: hosts without a message loop (unit tests) would block SystemEvents
+            if (!(System.Windows.Application.Current is App))
+                return;
+
+            try
+            {
+                SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
+                _isFollowingSystem = true;
+            }
+            catch (Exception e)
+            {
+                Logger.Warning("Failed to listen to Windows theme changes: " + e.Message);
+            }
+        }
+
+        private static void OnUserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
+        {
+            try
+            {
+                // Switching the Windows app theme raises General ("ImmersiveColorSet")
+                if (e.Category != UserPreferenceCategory.General || Mode != Enums.ThemeMode.System)
+                    return;
+
+                ApplyTheme(GetSystemTheme());
+            }
+            catch (Exception ex)
+            {
+                Logger.Error("Failed to follow the Windows theme: " + ex.Message);
+            }
+        }
+
+        private static void StopFollowingSystem()
+        {
+            if (!_isFollowingSystem)
+                return;
+
+            try
+            {
+                SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
+            }
+            catch
+            {
+                // ignored
+            }
+
+            _isFollowingSystem = false;
+        }
+
         private static bool IsValidHexColor(string hex)
         {
             if (string.IsNullOrEmpty(hex))
@@ -740,6 +932,12 @@ namespace WinMemoryCleaner
         {
             try
             {
+                lock (_modeLock)
+                {
+                    // Stop following the Windows theme (SystemEvents holds a static reference to the handler)
+                    StopFollowingSystem();
+                }
+
                 lock (_initializationLock)
                 {
                     if (_initializationTimer != null)

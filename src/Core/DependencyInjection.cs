@@ -17,6 +17,10 @@ namespace WinMemoryCleaner
             private static readonly Dictionary<Type, Func<object>> _container = new Dictionary<Type, Func<object>>();
             private static readonly Dictionary<Type, object> _singleton = new Dictionary<Type, object>();
 
+            // Guards both dictionaries (resolved from the UI, monitor, hotkey and power event threads).
+            // Instances are created outside the lock so a constructor that waits on another thread cannot deadlock it.
+            private static readonly object _lock = new object();
+
             /// <summary>
             /// Registers the specified instance.
             /// </summary>
@@ -27,10 +31,13 @@ namespace WinMemoryCleaner
             {
                 var key = typeof(TImplementation);
 
-                if (_container.ContainsKey(key))
-                    throw new InvalidOperationException(string.Format(Localizer.Culture, "{0} is already registered.", key.Name));
+                lock (_lock)
+                {
+                    if (_singleton.ContainsKey(key))
+                        throw new InvalidOperationException(string.Format(Localizer.Culture, "{0} is already registered.", key.Name));
 
-                _singleton.Add(typeof(TImplementation), instance);
+                    _singleton.Add(key, instance);
+                }
             }
 
             /// <summary>
@@ -44,13 +51,16 @@ namespace WinMemoryCleaner
             {
                 var key = typeof(TInterface);
 
-                if (_container.ContainsKey(key))
-                    throw new InvalidOperationException(string.Format(Localizer.Culture, "{0} is already registered.", key.Name));
+                lock (_lock)
+                {
+                    if (_container.ContainsKey(key))
+                        throw new InvalidOperationException(string.Format(Localizer.Culture, "{0} is already registered.", key.Name));
 
-                if (singleton)
-                    _singleton.Add(typeof(TImplementation), null);
+                    if (singleton && !_singleton.ContainsKey(typeof(TImplementation)))
+                        _singleton.Add(typeof(TImplementation), null);
 
-                _container.Add(key, () => Resolve<TImplementation>());
+                    _container.Add(key, () => Resolve<TImplementation>());
+                }
             }
 
             /// <summary>
@@ -61,13 +71,24 @@ namespace WinMemoryCleaner
             /// <exception cref="InvalidOperationException"></exception>
             private static object Resolve(Type type)
             {
-                if (_singleton.ContainsKey(type) && _singleton[type] != null)
-                    return _singleton[type];
-
                 Func<object> func;
                 object instance = null;
+                bool isSingleton;
+                bool isRegistered;
 
-                if (type.IsInterface && _container.TryGetValue(type, out func))
+                lock (_lock)
+                {
+                    object existing;
+
+                    isSingleton = _singleton.TryGetValue(type, out existing);
+
+                    if (isSingleton && existing != null)
+                        return existing;
+
+                    isRegistered = _container.TryGetValue(type, out func);
+                }
+
+                if (type.IsInterface && isRegistered)
                     instance = func();
 
                 if (!type.IsInterface && instance == null)
@@ -76,8 +97,19 @@ namespace WinMemoryCleaner
                 if (instance == null)
                     throw new InvalidOperationException(string.Format(Localizer.Culture, "{0} is not registered.", type.Name));
 
-                if (_singleton.ContainsKey(type))
-                    _singleton[type] = instance;
+                if (isSingleton)
+                {
+                    lock (_lock)
+                    {
+                        // Another thread may have created the singleton meanwhile: keep the first one
+                        object existing;
+
+                        if (_singleton.TryGetValue(type, out existing) && existing != null)
+                            return existing;
+
+                        _singleton[type] = instance;
+                    }
+                }
 
                 return instance;
             }

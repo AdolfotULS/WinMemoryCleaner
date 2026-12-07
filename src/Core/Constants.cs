@@ -46,8 +46,12 @@ namespace WinMemoryCleaner
             public static class CommandLineArgument
             {
                 public const string Install = "Install";
+                public const string Optimize = "Optimize";
+                public const char OptimizeAreasSeparator = ','; // /Optimize:StandbyList,WorkingSet
+                public const char OptimizeValueSeparator = ':';
                 public const string Reset = "Reset";
                 public const string Service = "Service";
+                public const string Silent = "Silent";
                 public const string Uninstall = "Uninstall";
             }
 
@@ -67,13 +71,14 @@ namespace WinMemoryCleaner
 
             public static class Repository
             {
-                private const string GitHub = "https://github.com/IgorMundstein/WinMemoryCleaner";
-                private const string GitHubRaw = "https://raw.githubusercontent.com/IgorMundstein/WinMemoryCleaner/main";
+                private const string GitHub = "https://github.com/AdolfotULS/WinMemoryCleaner";
+                private const string GitHubRaw = "https://raw.githubusercontent.com/AdolfotULS/WinMemoryCleaner/main";
 
-                public static readonly Uri AboutUri = new Uri(GitHub + "?tab=readme-ov-file#windows-memory-cleaner");
+                public static readonly Uri AboutUri = new Uri(GitHub + "?tab=readme-ov-file#windows-memory-cleaner-fork");
                 public static readonly Uri AssemblyInfoUri = new Uri(GitHubRaw + "/src/Properties/AssemblyInfo.cs");
-                public static readonly Uri DownloadUri = new Uri(GitHub + "?tab=readme-ov-file#-download");
+                public static readonly Uri DownloadUri = new Uri(GitHub + "?tab=readme-ov-file#get-the-app");
                 public static readonly Uri LatestExeUri = new Uri(GitHub + "/releases/latest/download/WinMemoryCleaner.exe");
+                public static readonly Uri LatestSha256Uri = new Uri(GitHub + "/releases/latest/download/WinMemoryCleaner.exe.sha256");
                 public static readonly Uri Uri = new Uri(GitHub);
             }
         }
@@ -102,13 +107,15 @@ namespace WinMemoryCleaner
 
             public static class Drive
             {
-                public const int FsctlDiscardVolumeCache = 589828; // 0x00090054 - FSCTL_DISCARD_VOLUME_CACHE
-                public const int IoControlResetWriteOrder = 589832; // 0x000900F8 - FSCTL_RESET_WRITE_ORDER
+                // CTL_CODE(FILE_DEVICE_FILE_SYSTEM = 9, function, METHOD_BUFFERED = 0, FILE_ANY_ACCESS = 0) = (9 << 16) | (function << 2)
+                public const int FsctlDiscardVolumeCache = 590484; // 0x00090294 - FSCTL_DISCARD_VOLUME_CACHE (function 165)
+                public const int IoControlResetWriteOrder = 590816; // 0x000903E0 - FSCTL_RESET_WRITE_ORDER (function 248)
             }
 
             public static class File
             {
                 public const int FlagsNoBuffering = 536870912; // 0x20000000 - FILE_FLAG_NO_BUFFERING
+                public const uint GenericReadWrite = 3221225472; // 0xC0000000 - GENERIC_READ (0x80000000) | GENERIC_WRITE (0x40000000)
             }
 
             public static class Keyboard
@@ -135,19 +142,48 @@ namespace WinMemoryCleaner
                 public const string SeProfSingleProcessName = "SeProfileSingleProcessPrivilege"; // Required to gather profiling information for a single process. User Right: Profile single process.
             }
 
+            public static class NtStatus
+            {
+                public const int InvalidInfoClass = unchecked((int)0xC0000003); // STATUS_INVALID_INFO_CLASS
+                public const int NotSupported = unchecked((int)0xC00000BB); // STATUS_NOT_SUPPORTED
+            }
+
+            public static class PowerThrottling
+            {
+                public const uint CurrentVersion = 1; // PROCESS_POWER_THROTTLING_CURRENT_VERSION
+                public const uint ExecutionSpeed = 1; // 0x1 - PROCESS_POWER_THROTTLING_EXECUTION_SPEED
+                public const int ProcessPowerThrottling = 4; // PROCESS_INFORMATION_CLASS.ProcessPowerThrottling
+            }
+
             public static class PrivilegeAttribute
             {
                 public const int Enabled = 2;
             }
 
+            public static class ProcessAccess
+            {
+                public const int QueryInformation = 1024; // 0x0400 - PROCESS_QUERY_INFORMATION
+                public const int QueryLimitedInformation = 4096; // 0x1000 - PROCESS_QUERY_LIMITED_INFORMATION
+                public const int SetQuota = 256; // 0x0100 - PROCESS_SET_QUOTA
+            }
+
+            public static class Shell
+            {
+                public const uint MessageFilterAdd = 1; // MSGFLT_ADD
+                public const string TaskbarCreatedMessage = "TaskbarCreated";
+            }
+
             public static class ShowWindow
             {
+                public const int AllowSetForegroundWindowAny = -1; // ASFW_ANY
                 public const int Restore = 9; // SW_RESTORE
             }
 
             public static class SystemErrorCode
             {
                 public const int ErrorAccessDenied = 5; // (ERROR_ACCESS_DENIED) Access is denied
+                public const int ErrorInvalidFunction = 1; // (ERROR_INVALID_FUNCTION) Incorrect function
+                public const int ErrorNotSupported = 50; // (ERROR_NOT_SUPPORTED) The request is not supported
                 public const int ErrorNotAllAssigned = 1300; // (ERROR_NOT_ALL_ASSIGNED) Not all privileges or groups referenced are assigned to the caller
                 public const int ErrorSuccess = 0; // (ERROR_SUCCESS) The operation completed successfully
             }

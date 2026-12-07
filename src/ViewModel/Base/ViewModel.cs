@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Threading;
 using System.Windows.Input;
 
 namespace WinMemoryCleaner
@@ -11,7 +12,8 @@ namespace WinMemoryCleaner
         #region Fields
 
         // Written by command/optimization threads and polled by the background monitor loops without a lock
-        private volatile bool _isBusy;
+        // Counter instead of a flag: a settings setter finishing while an optimization runs must not clear the optimization's busy state
+        private int _busyCount;
 
         #endregion
 
@@ -44,20 +46,39 @@ namespace WinMemoryCleaner
         {
             get
             {
-                return _isBusy;
+                return Thread.VolatileRead(ref _busyCount) > 0;
             }
             set
             {
+                // true = enter a busy scope, false = leave it (callers pair them in try/finally)
+                if (value)
+                {
+                    Interlocked.Increment(ref _busyCount);
+                }
+                else
+                {
+                    int current;
+
+                    do
+                    {
+                        current = Thread.VolatileRead(ref _busyCount);
+
+                        if (current <= 0)
+                            break;
+                    }
+                    while (Interlocked.CompareExchange(ref _busyCount, current - 1, current) != current);
+                }
+
+                var isBusy = IsBusy;
+
                 try
                 {
-                    NotificationService.Loading(value);
+                    NotificationService.Loading(isBusy);
                 }
                 catch
                 {
                     // ignored
                 }
-
-                _isBusy = value;
 
                 RaisePropertyChanged();
             }

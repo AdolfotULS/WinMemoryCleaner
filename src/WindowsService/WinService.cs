@@ -137,32 +137,31 @@ namespace WinMemoryCleaner
         /// </summary>
         private void OptimizeIfNeeded()
         {
+            // Settings (reloaded on every check so changes made in the app apply without restarting the service; it is a cheap registry read)
+            Settings.Load();
+
             // App priority
             App.SetPriority(Settings.RunOnPriority);
 
             // Update memory info
             _computer.Memory = _computerService.Memory;
 
-            // Interval
-            if (Settings.AutoOptimizationInterval > 0 &&
-                DateTimeOffset.Now.Subtract(_lastAutoOptimizationByInterval).TotalHours >= Settings.AutoOptimizationInterval)
-            {
-                DependencyInjection.Container.Resolve<IComputerService>().Optimize(Enums.Memory.Optimization.Reason.Schedule, Settings.MemoryAreas);
+            // Interval | Memory usage (same policy as the app)
+            var reason = OptimizationPolicy.GetDueReason(_computer.Memory, _lastAutoOptimizationByInterval, _lastAutoOptimizationByMemoryUsage);
 
+            if (!reason.HasValue)
+                return;
+
+            var areas = OptimizationPolicy.GetMemoryAreas(reason.Value, Settings.MemoryAreas, _computer.Memory);
+
+            if (areas != Enums.Memory.Areas.None)
+                using (Helper.SuspendEfficiencyMode())
+                    _computerService.Optimize(reason.Value, areas);
+
+            if (reason.Value == Enums.Memory.Optimization.Reason.Schedule)
                 _lastAutoOptimizationByInterval = DateTimeOffset.Now;
-                return;
-            }
-
-            // Memory usage
-            if (Settings.AutoOptimizationMemoryUsage > 0 &&
-                _computer.Memory.Physical.Free.Percentage < Settings.AutoOptimizationMemoryUsage &&
-                DateTimeOffset.Now.Subtract(_lastAutoOptimizationByMemoryUsage).TotalMinutes >= Constants.App.AutoOptimizationMemoryUsageInterval)
-            {
-                DependencyInjection.Container.Resolve<IComputerService>().Optimize(Enums.Memory.Optimization.Reason.LowMemory, Settings.MemoryAreas);
-
+            else
                 _lastAutoOptimizationByMemoryUsage = DateTimeOffset.Now;
-                return;
-            }
         }
     }
 }

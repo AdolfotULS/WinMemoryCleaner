@@ -18,7 +18,7 @@ namespace WinMemoryCleaner.Test
         #region Memory Optimization Integration Tests
 
         
-        [TestFixture]
+        [TestFixture, Category("Integration")]
         public class MemoryOptimizationIntegrationTests
         {
             [Test]
@@ -89,7 +89,7 @@ namespace WinMemoryCleaner.Test
         #region Settings Integration Tests
 
         
-        [TestFixture]
+        [TestFixture, Category("Integration")]
         public class SettingsIntegrationTests
         {
             [Test]
@@ -170,7 +170,7 @@ namespace WinMemoryCleaner.Test
         #region Hotkey Integration Tests
 
         
-        [TestFixture]
+        [TestFixture, Category("Integration")]
         public class HotkeyIntegrationTests
         {
             [Test]
@@ -209,7 +209,7 @@ namespace WinMemoryCleaner.Test
         #region Localization Integration Tests
 
         
-        [TestFixture]
+        [TestFixture, Category("Integration")]
         public class LocalizationIntegrationTests
         {
             [Test]
@@ -276,7 +276,7 @@ namespace WinMemoryCleaner.Test
         #region Theme Integration Tests
 
         
-        [TestFixture]
+        [TestFixture, Category("Integration")]
         public class ThemeIntegrationTests
         {
             [Test]
@@ -340,7 +340,7 @@ namespace WinMemoryCleaner.Test
         #region Priority Integration Tests
 
         
-        [TestFixture]
+        [TestFixture, Category("Integration")]
         public class PriorityIntegrationTests
         {
             [Test]
@@ -384,7 +384,7 @@ namespace WinMemoryCleaner.Test
         #region Auto-Optimization Integration Tests
 
         
-        [TestFixture]
+        [TestFixture, Category("Integration")]
         public class AutoOptimizationIntegrationTests
         {
             [Test]
@@ -428,7 +428,7 @@ namespace WinMemoryCleaner.Test
         #region Tray Icon Integration Tests
 
         
-        [TestFixture]
+        [TestFixture, Category("Integration")]
         public class TrayIconIntegrationTests
         {
             [Test]
@@ -520,7 +520,7 @@ namespace WinMemoryCleaner.Test
         #region Computer Integration Tests
 
         
-        [TestFixture]
+        [TestFixture, Category("Integration")]
         public class ComputerIntegrationTests
         {
             [Test]
@@ -555,7 +555,7 @@ namespace WinMemoryCleaner.Test
         #region Logging Integration Tests
 
         
-        [TestFixture]
+        [TestFixture, Category("Integration")]
         public class LoggingIntegrationTests
         {
             [Test]
@@ -597,7 +597,7 @@ namespace WinMemoryCleaner.Test
         #region Complete Workflow Integration Tests
 
         
-        [TestFixture]
+        [TestFixture, Category("Integration")]
         public class CompleteWorkflowIntegrationTests
         {
             [Test]

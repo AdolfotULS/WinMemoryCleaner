@@ -28,6 +28,11 @@ namespace WinMemoryCleaner
         void Notify(string message, string title = null, int timeout = 5, Enums.Icon.Notification icon = Enums.Icon.Notification.None);
 
         /// <summary>
+        /// Re-applies the current theme colors to the tray icon menu (call after the theme changes)
+        /// </summary>
+        void RefreshTheme();
+
+        /// <summary>
         /// Update Info
         /// </summary>
         /// <param name="memory">The memory.</param>
