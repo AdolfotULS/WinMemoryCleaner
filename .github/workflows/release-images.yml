@@ -15,8 +15,23 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  check-token:
+    name: Check PAT_TOKEN
+    runs-on: ubuntu-latest
+    outputs:
+      has_pat: ${{ steps.check.outputs.has_pat }}
+    steps:
+      - name: Check PAT_TOKEN
+        id: check
+        env:
+          PAT_TOKEN: ${{ secrets.PAT_TOKEN }}
+        run: |
+          if [ -n "$PAT_TOKEN" ]; then echo "has_pat=true" >> "$GITHUB_OUTPUT"; else echo "has_pat=false" >> "$GITHUB_OUTPUT"; echo "::notice::PAT_TOKEN is not set; screenshot update skipped."; fi
+
   update-main-window-screenshot:
     name: Update Main Window Screenshot
+    needs: check-token
+    if: needs.check-token.outputs.has_pat == 'true'
     runs-on: windows-latest
     
     defaults:

@@ -22,9 +22,11 @@ permissions:
 env:
   FORK_REPO: ${{ github.repository_owner }}/winget-pkgs
   UPSTREAM_REPO: microsoft/winget-pkgs
-  PACKAGE_ID: ${{ github.repository_owner }}.WinMemoryCleaner
-  DISPLAY_NAME: Windows Memory Cleaner
-  BINARY_NAME: WinMemoryCleaner
+  PACKAGE_ID: ${{ github.repository_owner }}.WinMemoryCleaner-Reloaded
+  DISPLAY_NAME: WinMemoryCleaner-Reloaded
+  BINARY_NAME: WinMemoryCleaner-Reloaded
+  # winget-pkgs path: manifests/<first letter of the identifier, lowercase>/<publisher>/<package>
+  MANIFEST_BASE: manifests/a/${{ github.repository_owner }}/WinMemoryCleaner-Reloaded
   PUBLISHER: ${{ github.repository_owner }}
   AUTHOR: Igor Mundstein
 
@@ -66,7 +68,7 @@ jobs:
       - name: Check if version already exists in WinGet
         id: check_winget
         run: |
-          MANIFEST_URL="https://api.github.com/repos/${{ env.UPSTREAM_REPO }}/contents/manifests/i/${{ github.repository_owner }}/WinMemoryCleaner/${{ steps.get_release.outputs.version }}"
+          MANIFEST_URL="https://api.github.com/repos/${{ env.UPSTREAM_REPO }}/contents/${{ env.MANIFEST_BASE }}/${{ steps.get_release.outputs.version }}"
           HTTP_CODE=$(curl -s -w "%{http_code}" -o /dev/null "$MANIFEST_URL")
           if [ "$HTTP_CODE" -eq 200 ]; then
             echo "::notice::Version ${{ steps.get_release.outputs.version }} already exists. Skipping."
@@ -173,7 +175,7 @@ jobs:
           PackageLocale: en-US
           Publisher: ${{ env.PUBLISHER }}
           PublisherUrl: https://github.com/${{ github.repository_owner }}
-          PublisherSupportUrl: https://github.com/${{ github.repository }}/issues
+          PublisherSupportUrl: https://github.com/${{ github.repository }}
           Author: ${{ env.AUTHOR }}
           PackageName: ${{ env.DISPLAY_NAME }}
           PackageUrl: ${{ steps.metadata.outputs.homepage }}
@@ -209,9 +211,9 @@ jobs:
           version="${{ steps.get_release.outputs.version }}"
           branch="add/${{ env.PACKAGE_ID }}/${version}"
           git checkout -b "$branch" "upstream/$base_branch"
-          mkdir -p "manifests/i/${{ github.repository_owner }}/WinMemoryCleaner/${version}"
-          cp ../winget-manifest/*.yaml "manifests/i/${{ github.repository_owner }}/WinMemoryCleaner/${version}/"
-          git add "manifests/i/${{ github.repository_owner }}/WinMemoryCleaner/${version}"
+          mkdir -p "${{ env.MANIFEST_BASE }}/${version}"
+          cp ../winget-manifest/*.yaml "${{ env.MANIFEST_BASE }}/${version}/"
+          git add "${{ env.MANIFEST_BASE }}/${version}"
           git commit -m "${{ env.PACKAGE_ID }} version ${version}"
           git push --force origin "$branch"
 
@@ -312,7 +314,7 @@ jobs:
           git checkout -b "sync-tags/${{ github.repository_owner }}-$(date +%Y%m%d%H%M%S)" "upstream/$base_branch"
 
           ws="${GITHUB_WORKSPACE}/repo_tags.yaml"
-          base_dir="manifests/i/${{ github.repository_owner }}/WinMemoryCleaner"
+          base_dir="${{ env.MANIFEST_BASE }}"
           if [ ! -d "$base_dir" ]; then
             echo "::notice::No package directory exists in upstream."
             exit 0

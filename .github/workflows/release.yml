@@ -194,6 +194,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
       - name: Download release artifacts
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -280,6 +282,28 @@ jobs:
           draft: true
           generate_release_notes: false
       
+      - name: Update Scoop manifest
+        if: steps.check_release.outputs.skip == 'false' && github.repository == 'AdolfotULS/WinMemoryCleaner-Reloaded'
+        shell: pwsh
+        run: |
+          $tag = "${{ needs.build.outputs.new_tag }}"
+          $hash = (Get-Content "release_artifacts/WinMemoryCleaner-Reloaded.exe.sha256" -Raw).Trim()
+          $path = "bucket/winmemorycleaner-reloaded.json"
+          $manifest = Get-Content $path -Raw | ConvertFrom-Json
+          $manifest.version = $tag
+          $manifest.url = "https://github.com/${{ github.repository }}/releases/download/$tag/WinMemoryCleaner-Reloaded.exe"
+          $manifest.hash = $hash
+          [System.IO.File]::WriteAllText((Join-Path (Get-Location) $path), ($manifest | ConvertTo-Json -Depth 10) + "`n", (New-Object System.Text.UTF8Encoding($false)))
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add $path
+          git diff --cached --quiet
+          if ($LASTEXITCODE -eq 0) { Write-Host "Scoop manifest already up to date."; exit 0 }
+          git commit -m "chore: update Scoop manifest to $tag"
+          git fetch origin main
+          git rebase origin/main
+          git push origin HEAD:main
+
       - name: 🚀 Enable Verification Workflow
         if: steps.check_release.outputs.skip == 'false' && github.repository == 'IgorMundstein/WinMemoryCleaner'
         env:

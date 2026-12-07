@@ -22,22 +22,38 @@ A small, portable Windows app that frees RAM using documented Windows API calls.
 
 ## Get the app
 
-This fork has no published releases yet. Build it from source:
+Download `WinMemoryCleaner-Reloaded.exe` from the [latest release](https://github.com/AdolfotULS/WinMemoryCleaner-Reloaded/releases/latest). It is portable: no installer, just run it.
+
+- **Direct download:** [WinMemoryCleaner-Reloaded.exe](https://github.com/AdolfotULS/WinMemoryCleaner-Reloaded/releases/latest/download/WinMemoryCleaner-Reloaded.exe). Each release also publishes `WinMemoryCleaner-Reloaded.exe.sha256` and `checksums.txt`.
+- **Scoop:** this repository is also a Scoop bucket.
+
+  ```powershell
+  scoop bucket add reloaded https://github.com/AdolfotULS/WinMemoryCleaner-Reloaded
+  scoop install reloaded/winmemorycleaner-reloaded
+  ```
+
+- **WinGet:** not published yet. The package ID will be `AdolfotULS.WinMemoryCleaner-Reloaded` once it is accepted in [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs).
+
+Fork builds are not code-signed, so Windows SmartScreen may warn on first run. Compare the SHA256 with the release's `.sha256` file:
+
+```powershell
+(Get-FileHash .\WinMemoryCleaner-Reloaded.exe -Algorithm SHA256).Hash
+```
+
+The in-app **Auto Update** setting downloads new releases of this fork and checks version, strong-name signature and SHA256 before installing. Turn it off if you install with Scoop, so Scoop manages updates.
+
+The original builds (signed, and published as `winmemorycleaner` on Chocolatey, Scoop and WinGet) are on the [original releases page](https://github.com/IgorMundstein/WinMemoryCleaner/releases). They install the upstream app, not this fork.
+
+### Build from source
 
 1. Install Visual Studio (or Build Tools) with the .NET Framework 4.x targeting packs.
 2. Open `src/WinMemoryCleaner.sln`.
 3. Build in `Release`. The output is a single `WinMemoryCleaner-Reloaded.exe`.
 
-Command-line build:
-
 ```cmd
 nuget restore src\WinMemoryCleaner.sln
 msbuild src\WinMemoryCleaner.sln /p:Configuration=Release
 ```
-
-> **Note:** the in-app **Auto Update** setting downloads the official upstream release, which replaces this fork's build. Turn it off if you want to keep the fork.
-
-The official upstream builds (signed, also on Chocolatey, Scoop and WinGet) are on the [original releases page](https://github.com/IgorMundstein/WinMemoryCleaner/releases).
 
 ## What it cleans
 
